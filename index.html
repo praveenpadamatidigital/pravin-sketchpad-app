@@ -681,6 +681,713 @@
   </div>
 </div>
 <script>
+
+/* ===== GB10: Cloud (GitHub) mode for always-on GitHub Pages hosting =====
+   Local mode (localhost / 127.0.0.1 / LAN IP) is untouched: every request goes to live-server.js as before.
+   Cloud mode (served from *.github.io, or opened with ?mode=github) routes the same /api/* calls to the
+   GitHub Contents API of a PRIVATE data repo. The token lives only in this browser's localStorage. */
+(function () {
+  "use strict";
+  var host = location.hostname || "";
+  var isLocalHost = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]" ||
+    /^192\.168\./.test(host) || /^10\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /\.local$/i.test(host);
+  var qs = new URLSearchParams(location.search);
+  var forced = qs.get("mode");
+  var CLOUD = forced === "github" ? true : (forced === "local" ? false : (/\.github\.io$/i.test(host) || (!isLocalHost && /^https?:$/.test(location.protocol))));
+  window.__sketchpadCloudMode = CLOUD;
+  if (!CLOUD) return;
+
+  var nativeFetch = window.fetch.bind(window);
+  var BASE = location.pathname.replace(/[^\/]*$/, ""); // folder of this page, e.g. /pravin-sketchpad-app/
+  var LS_REPO = "sketchpad_gh_repo_v1", LS_TOKEN = "sketchpad_gh_token_v1", LS_BRANCH = "sketchpad_gh_branch_v1";
+  var LS_ACTIVE = "sketchpad_gh_active_v1";
+  var DEFAULT_REPO_NAME = "pravin-whiteboard-data";
+  var DOMAINS = [
+    { folder: "GenAI", dir: "genai" }, { folder: "System Design", dir: "system-design" },
+    { folder: "Design Patterns", dir: "design-patterns" }, { folder: "Cloud AWS", dir: "cloud-aws" },
+    { folder: "Cloud Azure", dir: "cloud-azure" }, { folder: "Cloud Solution Architect", dir: "cloud-solution-architect" }
+  ];
+  var DOMAIN_DIRS = DOMAINS.map(function (d) { return d.dir; });
+  var FOLDER_ORDER = DOMAINS.map(function (d) { return d.folder; }).concat(["General"]);
+  var GENERAL_IDS = { p1: 1, p2: 1, p3_t1v5: 1, p4: 1 };
+  var BOARD_CORE_KEYS = { pageId: 1, updatedAt: 1, source: 1, clientId: 1, syncIp: 1, itemCount: 1, items: 1 };
+  var FILE_TTL = 4000, LIST_TTL = 8000;
+
+  function lsGet(k) { try { return localStorage.getItem(k) || ""; } catch (_) { return ""; } }
+  function lsSet(k, v) { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (_) {} }
+  function cfg() {
+    var repo = lsGet(LS_REPO).trim();
+    if (repo && repo.indexOf("/") < 0) repo = "";
+    return { repo: repo, token: lsGet(LS_TOKEN).trim(), branch: lsGet(LS_BRANCH).trim() || "main" };
+  }
+  function configured() { var c = cfg(); return !!(c.repo && c.token); }
+
+  // ---------- base64 UTF-8 ----------
+  function b64encode(str) {
+    var bytes = new TextEncoder().encode(str), bin = "";
+    for (var i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+  function b64decode(b64) {
+    var bin = atob(String(b64 || "").replace(/\s+/g, ""));
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+  function jsonResponse(obj, status) {
+    return new Response(JSON.stringify(obj), { status: status || 200, headers: { "Content-Type": "application/json; charset=utf-8" } });
+  }
+
+  // ---------- GitHub Contents API ----------
+  var fileCache = {};  // path -> { etag, sha, text, exists, at }
+  var listCache = {};  // dir -> { etag, names, at }
+  function ghUrl(p) {
+    var c = cfg();
+    return "https://api.github.com/repos/" + c.repo.split("/").map(encodeURIComponent).join("/") + "/contents/" +
+      String(p).split("/").map(encodeURIComponent).join("/");
+  }
+  function ghHeaders(extra) {
+    var h = { "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "Authorization": "Bearer " + cfg().token };
+    for (var k in (extra || {})) h[k] = extra[k];
+    return h;
+  }
+  var authFailed = false;
+  async function ghGetFile(p, force) {
+    var now = Date.now(), c = fileCache[p];
+    if (!force && c && now - c.at < FILE_TTL) return c;
+    var hdr = {};
+    if (c && c.etag) hdr["If-None-Match"] = c.etag;
+    var r = await nativeFetch(ghUrl(p) + "?ref=" + encodeURIComponent(cfg().branch) + "&t=" + (c ? "" : now), { headers: ghHeaders(hdr), cache: "no-store" });
+    if (r.status === 304 && c) { c.at = now; return c; }
+    if (r.status === 404) { fileCache[p] = { exists: false, at: now }; return fileCache[p]; }
+    if (r.status === 401 || r.status === 403) { authFailed = true; setGhBadge(); throw new Error("GitHub auth failed (HTTP " + r.status + ")"); }
+    if (!r.ok) throw new Error("GitHub GET " + p + " HTTP " + r.status);
+    authFailed = false;
+    var j = await r.json();
+    var text = (j.encoding === "base64") ? b64decode(j.content) : String(j.content || "");
+    fileCache[p] = { exists: true, text: text, sha: j.sha, etag: r.headers.get("ETag"), at: now };
+    return fileCache[p];
+  }
+  async function ghListDir(dir, force) {
+    var now = Date.now(), c = listCache[dir];
+    if (!force && c && now - c.at < LIST_TTL) return c.names;
+    var hdr = {};
+    if (c && c.etag) hdr["If-None-Match"] = c.etag;
+    var r = await nativeFetch(ghUrl(dir) + "?ref=" + encodeURIComponent(cfg().branch), { headers: ghHeaders(hdr), cache: "no-store" });
+    if (r.status === 304 && c) { c.at = now; return c.names; }
+    if (r.status === 404) { listCache[dir] = { names: [], at: now }; return []; }
+    if (r.status === 401 || r.status === 403) { authFailed = true; setGhBadge(); throw new Error("GitHub auth failed (HTTP " + r.status + ")"); }
+    if (!r.ok) throw new Error("GitHub LIST " + dir + " HTTP " + r.status);
+    var arr = await r.json();
+    var names = Array.isArray(arr) ? arr.filter(function (x) { return x && x.type === "file"; }).map(function (x) { return x.name; }) : [];
+    listCache[dir] = { names: names, etag: r.headers.get("ETag"), at: now };
+    return names;
+  }
+  var writeChains = {};
+  function serialize(p, fn) {
+    var prev = writeChains[p] || Promise.resolve();
+    var next = prev.catch(function () {}).then(fn);
+    writeChains[p] = next;
+    return next;
+  }
+  // SHA-aware create/update. Retries on 409/422 (stale sha).
+  function ghPutFile(p, text, message) {
+    return serialize(p, async function () {
+      for (var attempt = 0; attempt < 3; attempt++) {
+        var cur = await ghGetFile(p, true);
+        if (cur.exists && cur.text === text) return cur.sha;
+        var body = { message: message || ("Sketchpad: update " + p), content: b64encode(text), branch: cfg().branch };
+        if (cur.exists) body.sha = cur.sha;
+        var r = await nativeFetch(ghUrl(p), { method: "PUT", headers: ghHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body) });
+        if (r.ok) {
+          var j = await r.json();
+          fileCache[p] = { exists: true, text: text, sha: j.content && j.content.sha, etag: null, at: Date.now() };
+          var dir = p.split("/")[0]; delete listCache[dir];
+          setGhBadge("saved");
+          return fileCache[p].sha;
+        }
+        if (r.status === 409 || r.status === 422) continue;
+        if (r.status === 401 || r.status === 403) { authFailed = true; }
+        setGhBadge("error");
+        throw new Error("GitHub PUT " + p + " HTTP " + r.status);
+      }
+      throw new Error("GitHub PUT " + p + " failed (sha conflict)");
+    });
+  }
+  function ghDeleteFile(p, message) {
+    return serialize(p, async function () {
+      var cur = await ghGetFile(p, true);
+      if (!cur.exists) return;
+      var r = await nativeFetch(ghUrl(p), { method: "DELETE", headers: ghHeaders({ "Content-Type": "application/json" }), body: JSON.stringify({ message: message || ("Sketchpad: delete " + p), sha: cur.sha, branch: cfg().branch }) });
+      if (!r.ok) throw new Error("GitHub DELETE " + p + " HTTP " + r.status);
+      fileCache[p] = { exists: false, at: Date.now() };
+      delete listCache[p.split("/")[0]];
+    });
+  }
+
+  // ---------- catalog logic mirrored from live-server.js ----------
+  function safePageId(raw) { return String(raw || "").trim().replace(/[^a-zA-Z0-9_-]/g, "") || "p1"; }
+  function mappedRel(rel) {
+    if (typeof rel !== "string") return null;
+    var s = rel.trim().replace(/\\/g, "/");
+    var parts = s.split("/");
+    if (parts.length !== 2 || parts.some(function (x) { return !x || x === "." || x === ".."; })) return null;
+    var top = parts[0].toLowerCase();
+    if (DOMAIN_DIRS.indexOf(top) < 0 && top !== "pages") return null;
+    if (!/\.json$/i.test(parts[1]) || /^\./.test(parts[1])) return null;
+    return top + "/" + parts[1];
+  }
+  function parseJson(t) { try { return JSON.parse(String(t || "").replace(/^\uFEFF/, "")); } catch (_) { return null; } }
+  async function readJsonFile(p) { var f = await ghGetFile(p); return f.exists ? parseJson(f.text) : null; }
+  async function rawIndexPages() { var idx = await readJsonFile("pages/index.json"); return idx && Array.isArray(idx.pages) ? idx.pages : []; }
+  async function removedIds() { var r = await readJsonFile(".sketchpad-state/removed-pages.json"); return new Set(r && Array.isArray(r.removed) ? r.removed.map(safePageId) : []); }
+  function folderForFile(rel) {
+    var parts = String(rel || "").replace(/\\/g, "/").toLowerCase().split("/");
+    if (parts.length !== 2) return null;
+    var fd = DOMAINS.find(function (f) { return f.dir === parts[0]; });
+    return fd ? fd.folder : null;
+  }
+  function folderForEntry(e) {
+    var byFile = e && e.file ? folderForFile(e.file) : null;
+    if (byFile) return byFile;
+    if (e && typeof e.folder === "string" && FOLDER_ORDER.indexOf(e.folder) >= 0) return e.folder;
+    var id = safePageId(e && e.id);
+    if (GENERAL_IDS[id]) return "General";
+    if (/^p\d+$/.test(id) && parseInt(id.slice(1), 10) >= 5 && parseInt(id.slice(1), 10) <= 13) return "GenAI";
+    return "General";
+  }
+  function prettyName(base) { return String(base || "").replace(/[-_]+/g, " ").trim().replace(/\b\w/g, function (c) { return c.toUpperCase(); }) || "Page"; }
+  async function buildCatalog() {
+    var out = [], ids = new Set(), files = new Set();
+    var raw = await rawIndexPages();
+    raw.forEach(function (e) {
+      if (!e) return;
+      var id = safePageId(e.id);
+      if (ids.has(id)) return;
+      var file = mappedRel(e.file);
+      var entry = { id: id, name: String(e.name || id).slice(0, 60) };
+      if (file) { entry.file = file; files.add(file.toLowerCase()); }
+      if (typeof e.folder === "string") entry.folder = e.folder;
+      entry.folder = folderForEntry(entry);
+      out.push(entry); ids.add(id);
+    });
+    var removed = await removedIds();
+    var pagesDirNames = await ghListDir("pages");
+    for (var d = 0; d < DOMAINS.length; d++) {
+      var fd = DOMAINS[d];
+      var names = (await ghListDir(fd.dir)).slice().sort();
+      for (var n = 0; n < names.length; n++) {
+        var nm = names[n];
+        if (!/\.json$/i.test(nm) || /^(package|package-lock|index|tsconfig.*)\.json$/i.test(nm)) continue;
+        var rel = fd.dir + "/" + nm;
+        if (files.has(rel.toLowerCase())) continue;
+        var base = nm.replace(/\.json$/i, "");
+        var id2 = safePageId(base.toLowerCase());
+        if (ids.has(id2) || pagesDirNames.indexOf(id2 + ".json") >= 0) id2 = safePageId(fd.dir + "-" + base.toLowerCase());
+        if (ids.has(id2) || removed.has(id2)) continue;
+        var disk = await readJsonFile(rel);
+        if (!disk || typeof disk !== "object" || !(Array.isArray(disk.items) || typeof disk.pageId === "string")) continue;
+        var name = disk && typeof disk.pageName === "string" && disk.pageName.trim() ? disk.pageName.trim().slice(0, 60) : prettyName(base);
+        out.push({ id: id2, name: name, file: rel, folder: fd.folder, discovered: true });
+        ids.add(id2); files.add(rel.toLowerCase());
+      }
+    }
+    return out;
+  }
+  async function findEntry(pid) { var id = safePageId(pid); return (await buildCatalog()).find(function (e) { return e.id === id; }) || null; }
+  async function pageRel(pid) {
+    var id = safePageId(pid);
+    var e = await findEntry(id);
+    if (e && e.file && mappedRel(e.file)) return mappedRel(e.file);
+    var raw = await rawIndexPages();
+    var hit = raw.find(function (x) { return x && safePageId(x.id) === id; });
+    if (hit && mappedRel(hit.file)) return mappedRel(hit.file);
+    return "pages/" + id + ".json";
+  }
+  async function docRel(pid) { return (await pageRel(pid)).replace(/\.json$/i, ".md"); }
+  function mdTemplate(name) {
+    return "# " + name + "\n\n## Concept Explanation\n<!-- High-level overview and mental model -->\n\n## Trade-offs\n<!-- Pros, cons, and alternatives considered -->\n\n## Implementation Notes\n<!-- Code snippets, AWS/Azure mapping, and gotchas -->\n";
+  }
+  function slugify(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48); }
+  function pad2(n) { return String(n).padStart(2, "0"); }
+  function localStamp() { var d = new Date(); return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + "_" + pad2(d.getHours()) + "-" + pad2(d.getMinutes()) + "-" + pad2(d.getSeconds()); }
+
+  function activeState() {
+    try { var a = JSON.parse(lsGet(LS_ACTIVE) || "null"); if (a && typeof a === "object") return a; } catch (_) {}
+    return { activePageId: null, activePageSeq: 0 };
+  }
+  async function pagesListPayload() {
+    var idx = (await readJsonFile("pages/index.json")) || {};
+    var pages = (await buildCatalog()).map(function (e) {
+      var o = { id: e.id, name: e.name, folder: e.folder, docLink: (e.file || ("pages/" + e.id + ".json")).replace(/\.json$/i, ".md") };
+      if (e.file) o.file = e.file;
+      if (e.discovered) o.discovered = true;
+      return o;
+    });
+    // docLink must follow the resolved file; compute precisely
+    for (var i = 0; i < pages.length; i++) pages[i].docLink = (await docRel(pages[i].id));
+    var folders = DOMAINS.map(function (d) { return d.folder; }).concat(pages.some(function (p) { return p.folder === "General"; }) ? ["General"] : []);
+    var a = activeState();
+    return { pages: pages, folders: folders, activePageId: a.activePageId, activePageSeq: a.activePageSeq || 0, updatedAt: idx.updatedAt || null, mode: "github" };
+  }
+  async function writeIndexEntries(entries) {
+    var clean = entries.map(function (e) {
+      var o = { id: e.id, name: e.name };
+      if (e.file) o.file = e.file;
+      if (e.folder && e.folder !== folderForEntry({ id: e.id, file: e.file })) o.folder = e.folder;
+      return o;
+    });
+    var payload = { pages: clean, updatedAt: new Date().toISOString() };
+    await ghPutFile("pages/index.json", JSON.stringify(payload, null, 2), "Sketchpad: update page index");
+    return payload;
+  }
+
+  // ---------- voice matcher (same scoring as live-server.js) ----------
+  var VOICE_FILLER = new Set("hey now we are going to review the load open show switch go page tab board whiteboard related about for me please a an of in on to hi hello ok okay can you lets let and is it this that our want wanna will would like see view display jump navigate take bring up into at with i my".split(" "));
+  var FOLDER_HINTS = [
+    { folder: "Design Patterns", phrases: ["design patterns", "design pattern"] },
+    { folder: "System Design", phrases: ["system design", "system designs"] },
+    { folder: "Cloud Solution Architect", phrases: ["cloud solution architect", "solution architect", "cloud solution architecture", "solution architecture"] },
+    { folder: "Cloud AWS", phrases: ["cloud aws", "aws"] },
+    { folder: "Cloud Azure", phrases: ["cloud azure", "azure"] },
+    { folder: "GenAI", phrases: ["gen ai", "genai", "gen-ai", "generative ai"] },
+    { folder: "General", phrases: ["general"] }
+  ];
+  function normSpeech(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9+\s-]/g, " ").replace(/-/g, " ").replace(/\s+/g, " ").trim(); }
+  function speechTokens(s) { return normSpeech(s).split(" ").filter(function (t) { return t && !VOICE_FILLER.has(t); }); }
+  var HINT_WORDS = new Set(FOLDER_HINTS.reduce(function (acc, h) { return acc.concat(h.phrases.join(" ").split(" ")); }, []));
+  function detectFolderHint(norm) {
+    var padded = " " + norm + " ";
+    for (var i = 0; i < FOLDER_HINTS.length; i++) for (var j = 0; j < FOLDER_HINTS[i].phrases.length; j++) if (padded.indexOf(" " + FOLDER_HINTS[i].phrases[j] + " ") >= 0) return FOLDER_HINTS[i].folder;
+    return null;
+  }
+  function matchPageQuery(query, catalog) {
+    var norm = normSpeech(query), hint = detectFolderHint(norm), qTokens = speechTokens(norm), qJoined = qTokens.join(" ");
+    var best = null, scored = [];
+    catalog.forEach(function (p) {
+      var nameNorm = normSpeech(p.name), idNorm = normSpeech(String(p.id).replace(/_/g, " ")), nameTokens = speechTokens(nameNorm);
+      var score = 0;
+      if (qJoined && (qJoined === nameNorm || qJoined === idNorm || norm === nameNorm)) score += 100;
+      if (nameNorm && (" " + norm + " ").indexOf(" " + nameNorm + " ") >= 0) score += 60;
+      else if (qJoined.length >= 3 && nameNorm.indexOf(qJoined) >= 0) score += 45;
+      else if (qJoined.length >= 3 && qJoined.indexOf(nameNorm) >= 0) score += 45;
+      var overlap = 0;
+      nameTokens.forEach(function (t) {
+        if (qTokens.indexOf(t) >= 0) overlap++;
+        else if (t.length >= 3 && qTokens.some(function (q) { return q.length >= 3 && (q.indexOf(t) >= 0 || t.indexOf(q) >= 0); })) overlap += 0.8;
+      });
+      if (nameTokens.length) score += 40 * (overlap / nameTokens.length) + 6 * overlap;
+      qTokens.forEach(function (q) { if (q.length >= 3 && nameNorm.indexOf(q) >= 0 && nameTokens.indexOf(q) < 0) score += 12; });
+      if (hint && p.folder === hint) score += 15;
+      var specific = qTokens.filter(function (q) { return !HINT_WORDS.has(q); });
+      var specificHits = 0;
+      specific.forEach(function (q) { if (nameTokens.indexOf(q) >= 0 || idNorm.split(" ").indexOf(q) >= 0 || (q.length >= 4 && nameNorm.indexOf(q) >= 0)) specificHits++; });
+      score += 30 * specificHits;
+      if (hint && specific.length && !specificHits && normSpeech(p.name) === normSpeech(hint)) score -= 25;
+      scored.push({ id: p.id, name: p.name, folder: p.folder, score: Math.round(score * 10) / 10 });
+      if (!best || score > best.score) best = { page: p, score: score };
+    });
+    scored.sort(function (a, b) { return b.score - a.score; });
+    var ok = best && best.score >= 20;
+    return { match: ok ? best.page : null, score: best ? Math.round(best.score * 10) / 10 : 0, folderHint: hint, candidates: scored.slice(0, 3) };
+  }
+
+  // ---------- route the app's /api/* calls ----------
+  async function bodyOf(input, init) {
+    if (init && typeof init.body === "string") return init.body;
+    if (input && typeof input === "object" && typeof input.clone === "function") { try { return await input.clone().text(); } catch (_) {} }
+    return "";
+  }
+  async function handleApi(pathname, url, method, input, init) {
+    if (!configured()) { openGhModal(true); return jsonResponse({ ok: false, error: "GitHub sync not configured" }, 503); }
+    var pageParam = url.searchParams.get("page");
+    if (pathname === "/api/health") return jsonResponse({ ok: true, mode: "github" });
+    if (pathname === "/api/pages" && (method === "GET" || method === "HEAD")) return jsonResponse(await pagesListPayload());
+    if (pathname === "/api/pages" && method === "POST") {
+      var pb = parseJson(await bodyOf(input, init)) || {};
+      var prev = await rawIndexPages();
+      var prevFile = {}, prevFolder = {};
+      prev.forEach(function (e) { if (!e) return; var f = mappedRel(e.file); if (f) prevFile[safePageId(e.id)] = f; if (typeof e.folder === "string") prevFolder[safePageId(e.id)] = e.folder; });
+      var clean = (Array.isArray(pb.pages) ? pb.pages : []).map(function (p, i) {
+        var id = safePageId(p && p.id ? p.id : ("p" + (i + 1)));
+        var out = { id: id, name: String((p && p.name) || ("Page " + (i + 1))).slice(0, 60) };
+        var file = mappedRel(p && p.file) || prevFile[id];
+        if (file) out.file = file;
+        if (prevFolder[id]) out.folder = prevFolder[id];
+        else if (p && typeof p.folder === "string" && FOLDER_ORDER.indexOf(p.folder) >= 0) out.folder = p.folder;
+        return out;
+      });
+      if (!clean.length) clean.push({ id: "p1", name: "Page 1" });
+      var removed = await removedIds(), posted = new Set(clean.map(function (p) { return p.id; }));
+      prev.forEach(function (e) {
+        if (!e) return;
+        var id = safePageId(e.id);
+        if (!posted.has(id) && prevFile[id] && !removed.has(id)) { var keep = { id: id, name: String(e.name || id).slice(0, 60), file: prevFile[id] }; if (prevFolder[id]) keep.folder = prevFolder[id]; clean.push(keep); posted.add(id); }
+      });
+      var saved = await writeIndexEntries(clean);
+      return jsonResponse({ ok: true, pages: saved.pages, updatedAt: saved.updatedAt });
+    }
+    if (pathname === "/api/board" && (method === "GET" || method === "HEAD")) {
+      if (!pageParam) return jsonResponse({ updatedAt: null, source: null, items: [] });
+      var pid = safePageId(pageParam);
+      var rel = await pageRel(pid);
+      var f = await ghGetFile(rel);
+      var board = f.exists ? parseJson(f.text) : null;
+      if (!board || typeof board !== "object") board = { pageId: pid, updatedAt: null, source: "init", clientId: null, itemCount: 0, items: [] };
+      var out = Object.assign({}, board);
+      out.docLink = rel.replace(/\.json$/i, ".md"); out.mdPath = out.docLink;
+      var e = await findEntry(pid);
+      if (e) { out.pageName = e.name; out.folder = e.folder; }
+      return jsonResponse(out);
+    }
+    if ((pathname === "/api/sync" || pathname === "/api/push") && method === "POST") {
+      if (!pageParam) return jsonResponse({ ok: true });
+      var spid = safePageId(pageParam);
+      var sb = parseJson(await bodyOf(input, init)) || {};
+      var items = Array.isArray(sb.items) ? sb.items : [];
+      var srel = await pageRel(spid);
+      var prevF = await ghGetFile(srel, true);
+      var prevB = prevF.exists ? parseJson(prevF.text) : null;
+      var extras = {};
+      if (prevB && typeof prevB === "object") Object.keys(prevB).forEach(function (k) { if (!BOARD_CORE_KEYS[k]) extras[k] = prevB[k]; });
+      var ts = pathname === "/api/push" ? new Date().toISOString() : (sb.updatedAt || new Date().toISOString());
+      var rec = Object.assign({ pageId: spid }, extras, {
+        updatedAt: ts, source: pathname === "/api/push" ? "bot" : "user",
+        clientId: pathname === "/api/push" ? "grok_bot" : (sb.clientId || null), itemCount: items.length, items: items
+      });
+      if (pathname !== "/api/push") rec.syncIp = "github-pages";
+      rec.docLink = srel.replace(/\.json$/i, ".md");
+      await ghPutFile(srel, JSON.stringify(rec, null, 2), "Sketchpad: save " + srel);
+      return jsonResponse({ ok: true, pageId: spid, updatedAt: ts, itemCount: items.length });
+    }
+    if (pathname === "/api/active-page") {
+      var cat = await buildCatalog();
+      var a = activeState();
+      if (method === "GET" || method === "HEAD") {
+        var g = Object.assign({ ok: true }, a);
+        var ge = a.activePageId ? cat.find(function (x) { return x.id === a.activePageId; }) : null;
+        if (ge) Object.assign(g, { pageId: ge.id, name: ge.name, folder: ge.folder });
+        return jsonResponse(g);
+      }
+      var ab = parseJson(await bodyOf(input, init)) || {};
+      var target = null, mi = null;
+      if (typeof ab.pageId === "string" && ab.pageId.trim()) {
+        target = cat.find(function (x) { return x.id === safePageId(ab.pageId); }) || null;
+        if (!target) return jsonResponse({ ok: false, error: "unknown page" }, 404);
+      } else if (typeof ab.query === "string" && ab.query.trim()) {
+        mi = matchPageQuery(ab.query, cat);
+        target = mi.match;
+        if (!target) return jsonResponse({ ok: false, matched: false, query: ab.query, folderHint: mi.folderHint, candidates: mi.candidates, activePageId: a.activePageId, activePageSeq: a.activePageSeq || 0 });
+      } else return jsonResponse({ ok: false, error: "pageId or query required" }, 400);
+      a = { activePageId: target.id, activePageSeq: (a.activePageSeq || 0) + 1 };
+      lsSet(LS_ACTIVE, JSON.stringify(a));
+      var o = { ok: true, matched: true, activePageSeq: a.activePageSeq, activePageId: target.id, pageId: target.id, name: target.name, folder: target.folder, docLink: await docRel(target.id) };
+      if (mi) { o.query = ab.query; o.score = mi.score; o.folderHint = mi.folderHint; }
+      return jsonResponse(o);
+    }
+    if (pathname === "/api/pages/create" && method === "POST") {
+      var cb = parseJson(await bodyOf(input, init)) || {};
+      var folderReq = String(cb.folder || "All").trim();
+      var fd = DOMAINS.find(function (f) { return f.folder.toLowerCase() === folderReq.toLowerCase(); });
+      var catalog = await buildCatalog();
+      var usedIds = new Set(catalog.map(function (e) { return e.id; }));
+      var name = typeof cb.name === "string" ? cb.name.trim().slice(0, 60) : "";
+      var id, rel = null, folder;
+      if (fd) {
+        folder = fd.folder;
+        if (!name) { var k = 1; do { name = fd.folder + " " + k; k++; } while (catalog.some(function (e) { return e.name === name; })); }
+        var slug = slugify(name) || "page", candidate = slug, n = 2;
+        var dirNames = await ghListDir(fd.dir, true), pgNames = await ghListDir("pages", true);
+        while (usedIds.has(safePageId(candidate)) || dirNames.indexOf(candidate + ".json") >= 0 || pgNames.indexOf(safePageId(candidate) + ".json") >= 0) { candidate = slug + "-" + n; n++; }
+        id = safePageId(candidate);
+        rel = fd.dir + "/" + candidate + ".json";
+      } else {
+        folder = folderReq.toLowerCase() === "general" ? "General" : "GenAI";
+        var m = catalog.length + 1, pn = await ghListDir("pages", true);
+        while (usedIds.has("p" + m) || pn.indexOf("p" + m + ".json") >= 0) m++;
+        id = "p" + m;
+        if (!name) name = "Page " + m;
+      }
+      var fp = rel || ("pages/" + id + ".json");
+      var dl = fp.replace(/\.json$/i, ".md");
+      await ghPutFile(fp, JSON.stringify({ pageId: id, pageName: name, updatedAt: new Date().toISOString(), source: "init", clientId: null, itemCount: 0, items: [], docLink: dl }, null, 2), "Sketchpad: create " + fp);
+      var mdF = await ghGetFile(dl, true);
+      if (!mdF.exists) await ghPutFile(dl, mdTemplate(name), "Sketchpad: notes for " + name);
+      var entries = (await rawIndexPages()).slice();
+      var reg = { id: id, name: name };
+      if (rel) reg.file = rel;
+      reg.folder = folder;
+      entries.push(reg);
+      await writeIndexEntries(entries);
+      return jsonResponse({ ok: true, page: { id: id, name: name, folder: folder, file: rel || undefined, docLink: dl }, jsonPath: fp, mdPath: dl, pages: (await pagesListPayload()).pages });
+    }
+    if (pathname === "/api/pages/delete" && method === "POST") {
+      var db = parseJson(await bodyOf(input, init)) || {};
+      var did = safePageId(db.id);
+      var dcat = await buildCatalog();
+      if (dcat.length <= 1) return jsonResponse({ ok: false, error: "cannot delete the last page" }, 400);
+      var de = dcat.find(function (x) { return x.id === did; });
+      if (!de) return jsonResponse({ ok: false, error: "unknown page" }, 404);
+      if (de.file) {
+        // Archive (never destroy) folder-backed files so auto-discovery does not bring the tab back.
+        var stamp = localStamp();
+        var dfp = mappedRel(de.file);
+        if (dfp) {
+          var cur = await ghGetFile(dfp, true);
+          if (cur.exists) { await ghPutFile(dfp + ".deleted-" + stamp, cur.text, "Sketchpad: archive " + dfp); await ghDeleteFile(dfp, "Sketchpad: delete page " + did); }
+          var mdf = dfp.replace(/\.json$/i, ".md");
+          var curMd = await ghGetFile(mdf, true);
+          if (curMd.exists) { await ghPutFile(mdf + ".deleted-" + stamp, curMd.text, "Sketchpad: archive " + mdf); await ghDeleteFile(mdf, "Sketchpad: delete notes " + did); }
+        }
+      }
+      var rs = await removedIds(); rs.add(did);
+      await ghPutFile(".sketchpad-state/removed-pages.json", JSON.stringify({ removed: Array.from(rs) }, null, 2), "Sketchpad: removed pages");
+      await writeIndexEntries((await rawIndexPages()).filter(function (x) { return safePageId(x.id) !== did; }));
+      return jsonResponse({ ok: true, deleted: did, pages: (await pagesListPayload()).pages });
+    }
+    if (pathname === "/api/pages/rename" && method === "POST") {
+      var rb = parseJson(await bodyOf(input, init)) || {};
+      var rid = safePageId(rb.id);
+      var rname = String(rb.name || "").trim().slice(0, 60);
+      if (!rname) return jsonResponse({ ok: false, error: "name required" }, 400);
+      var re = await findEntry(rid);
+      if (!re) return jsonResponse({ ok: false, error: "unknown page" }, 404);
+      var rents = (await rawIndexPages()).slice();
+      var hit = rents.find(function (x) { return safePageId(x.id) === rid; });
+      if (hit) hit.name = rname;
+      else { var rg = { id: rid, name: rname }; if (re.file) rg.file = re.file; rg.folder = re.folder; rents.push(rg); }
+      await writeIndexEntries(rents);
+      return jsonResponse({ ok: true, id: rid, name: rname, pages: (await pagesListPayload()).pages });
+    }
+    if (pathname === "/api/page-doc") {
+      var dpid = safePageId(pageParam);
+      if (!(await findEntry(dpid))) return jsonResponse({ ok: false, error: "unknown page" }, 404);
+      var drel = await docRel(dpid);
+      if (method === "GET" || method === "HEAD") {
+        var df = await ghGetFile(drel, true);
+        var content;
+        if (df.exists) content = df.text.replace(/^\uFEFF/, "");
+        else { var en = await findEntry(dpid); content = mdTemplate(en ? en.name : dpid); await ghPutFile(drel, content, "Sketchpad: notes for " + dpid); }
+        return jsonResponse({ ok: true, pageId: dpid, mdPath: drel, docLink: drel, content: content });
+      }
+      if (method === "POST") {
+        var mb = parseJson(await bodyOf(input, init)) || {};
+        if (typeof mb.content !== "string") return jsonResponse({ ok: false, error: "content string required" }, 400);
+        await ghPutFile(drel, mb.content, "Sketchpad: save notes " + drel);
+        return jsonResponse({ ok: true, pageId: dpid, mdPath: drel, bytes: new TextEncoder().encode(mb.content).length });
+      }
+    }
+    if (pathname === "/api/icon-library") {
+      var lr = await nativeFetch(BASE + "icon-library.json", { cache: "no-cache" });
+      if (!lr.ok) return jsonResponse({ error: "icon library not found" }, 404);
+      var lib = await lr.json();
+      if (lib && Array.isArray(lib.icons)) lib.icons.forEach(function (ic) { if (ic && typeof ic.url === "string" && ic.url.charAt(0) === "/") ic.url = BASE + ic.url.slice(1); });
+      return jsonResponse(lib);
+    }
+    if (pathname === "/api/snapshots") return jsonResponse({ ok: true, count: 0, snapshots: [] });
+    if (pathname === "/api/snapshot") return jsonResponse({ ok: false, error: "Snapshots are saved on the laptop server only" }, 404);
+    return jsonResponse({ error: "not found" }, 404);
+  }
+
+  window.fetch = function (input, init) {
+    try {
+      var rawUrl = typeof input === "string" ? input : (input && input.url) || String(input);
+      var url = new URL(rawUrl, location.href);
+      if (url.origin === location.origin && url.pathname.indexOf("/api/") === 0) {
+        var method = String((init && init.method) || (input && input.method) || "GET").toUpperCase();
+        return handleApi(url.pathname, url, method, input, init).catch(function (e) {
+          setGhBadge("error");
+          return jsonResponse({ ok: false, error: String(e && e.message || e) }, 502);
+        });
+      }
+      if (url.origin === location.origin && url.pathname.indexOf("/icons/") === 0) {
+        return nativeFetch(BASE + url.pathname.slice(1) + url.search, init);
+      }
+    } catch (_) {}
+    return nativeFetch(input, init);
+  };
+  // Icon images placed on boards store absolute "/icons/..." paths; make them relative to the Pages sub-folder.
+  try {
+    var sd = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+    if (sd && sd.set) Object.defineProperty(HTMLImageElement.prototype, "src", {
+      configurable: true, enumerable: sd.enumerable, get: function () { return sd.get.call(this); },
+      set: function (v) { if (typeof v === "string" && v.indexOf("/icons/") === 0) v = BASE + v.slice(1); sd.set.call(this, v); }
+    });
+  } catch (_) {}
+
+  // ---------- UI: GitHub Sync button, setup modal, notes modal ----------
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+  function mdInline(s) {
+    var t = esc(s), codes = [];
+    t = t.replace(/\x60([^\x60]+)\x60/g, function (_, c) { codes.push(c); return "\u0001" + (codes.length - 1) + "\u0001"; });
+    t = t.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (_, txt, u) { return /^(https?:|\/|#|mailto:)/i.test(u) ? '<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + txt + "</a>" : txt; });
+    t = t.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/__([^_]+)__/g, "<strong>$1</strong>");
+    t = t.replace(/(^|[^*\w])\*([^*\n]+)\*/g, "$1<em>$2</em>").replace(/(^|[^_\w])_([^_\n]+)_/g, "$1<em>$2</em>");
+    t = t.replace(/\u0001(\d+)\u0001/g, function (_, i) { return "<code>" + codes[Number(i)] + "</code>"; });
+    return t;
+  }
+  function renderMarkdown(md) {
+    var lines = String(md || "").replace(/\r\n?/g, "\n").replace(/<!--[\s\S]*?-->/g, "").split("\n");
+    var out = [], i = 0, listType = null;
+    function closeList() { if (listType) { out.push(listType === "ul" ? "</ul>" : "</ol>"); listType = null; } }
+    function cells(r) { return r.trim().replace(/^\||\|$/g, "").split("|").map(function (c) { return c.trim(); }); }
+    while (i < lines.length) {
+      var line = lines[i];
+      if (/^\s*\x60\x60\x60/.test(line)) { closeList(); var buf = []; i++; while (i < lines.length && !/^\s*\x60\x60\x60/.test(lines[i])) { buf.push(lines[i]); i++; } i++; out.push("<pre><code>" + esc(buf.join("\n")) + "</code></pre>"); continue; }
+      var h = line.match(/^\s*(#{1,6})\s+(.*)$/);
+      if (h) { closeList(); out.push("<h" + h[1].length + ">" + mdInline(h[2].replace(/\s+#+\s*$/, "")) + "</h" + h[1].length + ">"); i++; continue; }
+      if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { closeList(); out.push("<hr>"); i++; continue; }
+      if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
+        closeList();
+        out.push("<table><thead><tr>" + cells(line).map(function (c) { return "<th>" + mdInline(c) + "</th>"; }).join("") + "</tr></thead><tbody>");
+        i += 2;
+        while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) { out.push("<tr>" + cells(lines[i]).map(function (c) { return "<td>" + mdInline(c) + "</td>"; }).join("") + "</tr>"); i++; }
+        out.push("</tbody></table>"); continue;
+      }
+      var ul = line.match(/^\s*[-*+]\s+(.*)$/), ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+      if (ul || ol) { var t = ul ? "ul" : "ol"; if (listType !== t) { closeList(); out.push(t === "ul" ? "<ul>" : "<ol>"); listType = t; } out.push("<li>" + mdInline((ul || ol)[1]) + "</li>"); i++; continue; }
+      if (/^\s*>\s?/.test(line)) { closeList(); out.push("<blockquote>" + mdInline(line.replace(/^\s*>\s?/, "")) + "</blockquote>"); i++; continue; }
+      if (!line.trim()) { closeList(); i++; continue; }
+      closeList();
+      var para = [line.trim()]; i++;
+      while (i < lines.length && lines[i].trim() && !/^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|\x60\x60\x60|\||>)/.test(lines[i])) { para.push(lines[i].trim()); i++; }
+      out.push("<p>" + para.map(mdInline).join("<br>") + "</p>");
+    }
+    closeList();
+    return out.join("\n");
+  }
+
+  var ghBtn = null, modal = null, notes = null;
+  function setGhBadge(state) {
+    if (!ghBtn) return;
+    var c = cfg();
+    var label = "\u2601\uFE0F GitHub Sync";
+    if (!configured()) label += ": set up";
+    else if (authFailed) label += ": token?";
+    else if (state === "error") label += ": error";
+    else label += ": on";
+    ghBtn.textContent = label;
+    ghBtn.title = configured() ? ("Cloud mode - private repo " + c.repo + " (" + c.branch + "). Click to change token/repo.") : "Cloud mode - click to enter your private data repo and token";
+  }
+  function css() {
+    var st = document.createElement("style");
+    st.textContent = ".gb10-back{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:99999;display:none;align-items:center;justify-content:center;padding:12px}" +
+      ".gb10-back.open{display:flex}.gb10-box{background:#15151c;color:#e8e8ef;border:1px solid #3a3a4a;border-radius:12px;max-width:560px;width:100%;max-height:92vh;overflow:auto;padding:16px;font:14px system-ui,-apple-system,Segoe UI,Roboto,sans-serif}" +
+      ".gb10-box.wide{max-width:900px}.gb10-box h2{margin:0 0 8px;font-size:18px}.gb10-box label{display:block;margin:10px 0 4px;font-weight:600}" +
+      ".gb10-box input[type=text],.gb10-box input[type=password],.gb10-box textarea{width:100%;box-sizing:border-box;background:#0f0f15;color:#e8e8ef;border:1px solid #3a3a4a;border-radius:8px;padding:8px}" +
+      ".gb10-box textarea{min-height:55vh;font-family:ui-monospace,Consolas,monospace}.gb10-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;align-items:center}" +
+      ".gb10-box button{font:inherit;padding:6px 12px;border-radius:999px;border:1px solid #3a3a4a;background:#1f1f2a;color:#e8e8ef;cursor:pointer}.gb10-box button.primary{background:#4f46e5;border-color:#4f46e5;color:#fff}" +
+      ".gb10-muted{color:#9a9ab0;font-size:12px;line-height:1.45}.gb10-doc pre{background:#0f0f15;border:1px solid #2a2a36;border-radius:8px;padding:10px;overflow:auto}.gb10-doc table{border-collapse:collapse}.gb10-doc td,.gb10-doc th{border:1px solid #2a2a36;padding:4px 8px}" +
+      "#gb10SyncBtn{font-size:12px;padding:4px 10px;border-radius:999px;white-space:nowrap}";
+    document.head.appendChild(st);
+  }
+  function buildModals() {
+    modal = document.createElement("div");
+    modal.className = "gb10-back"; modal.id = "gb10Modal";
+    modal.innerHTML = '<div class="gb10-box" role="dialog" aria-label="GitHub Sync setup"><h2>\u2601\uFE0F GitHub Sync (always-on cloud mode)</h2>' +
+      '<p class="gb10-muted">This page is served from GitHub Pages. Boards and notes are read from and saved to your <b>private</b> data repo through the GitHub API. The token is stored only in this browser (localStorage) and is never uploaded anywhere except GitHub.</p>' +
+      '<label for="gb10Repo">Private data repo (owner/repo)</label><input type="text" id="gb10Repo" autocomplete="off" spellcheck="false">' +
+      '<label for="gb10Branch">Branch</label><input type="text" id="gb10Branch" autocomplete="off" spellcheck="false">' +
+      '<label for="gb10Token">Fine-grained token (Contents: Read and write, only that repo)</label><input type="password" id="gb10Token" autocomplete="off" spellcheck="false" placeholder="github_pat_...">' +
+      '<div class="gb10-row"><button type="button" class="primary" id="gb10Save">Save &amp; connect</button><button type="button" id="gb10Clear">Forget token</button><button type="button" id="gb10Close">Close</button><span class="gb10-muted" id="gb10Msg"></span></div></div>';
+    document.body.appendChild(modal);
+    notes = document.createElement("div");
+    notes.className = "gb10-back"; notes.id = "gb10Notes";
+    notes.innerHTML = '<div class="gb10-box wide" role="dialog" aria-label="Page notes"><h2 id="gb10NotesTitle">\uD83D\uDCC4 Notes</h2><div class="gb10-muted" id="gb10NotesPath"></div>' +
+      '<article class="gb10-doc" id="gb10NotesView"></article><textarea id="gb10NotesEdit" hidden spellcheck="false"></textarea>' +
+      '<div class="gb10-row"><button type="button" id="gb10NotesEditBtn">Edit</button><button type="button" class="primary" id="gb10NotesSave" hidden>Save</button><button type="button" id="gb10NotesClose">Close</button><span class="gb10-muted" id="gb10NotesStatus"></span></div></div>';
+    document.body.appendChild(notes);
+    var msg = document.getElementById("gb10Msg");
+    document.getElementById("gb10Close").onclick = function () { modal.classList.remove("open"); };
+    document.getElementById("gb10Clear").onclick = function () { lsSet(LS_TOKEN, ""); document.getElementById("gb10Token").value = ""; msg.textContent = "Token removed from this browser."; setGhBadge(); };
+    document.getElementById("gb10Save").onclick = async function () {
+      var repo = document.getElementById("gb10Repo").value.trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/i, "").replace(/^\/+|\/+$/g, "");
+      var token = document.getElementById("gb10Token").value.trim();
+      var branch = document.getElementById("gb10Branch").value.trim() || "main";
+      if (!/^[^\/\s]+\/[^\/\s]+$/.test(repo)) { msg.textContent = "Enter owner/repo, e.g. praveenpadamatidigital/pravin-whiteboard-data"; return; }
+      if (!token && !lsGet(LS_TOKEN)) { msg.textContent = "Paste the fine-grained token."; return; }
+      lsSet(LS_REPO, repo); lsSet(LS_BRANCH, branch); if (token) lsSet(LS_TOKEN, token);
+      msg.textContent = "Checking access...";
+      try {
+        fileCache = {}; listCache = {};
+        var r = await nativeFetch("https://api.github.com/repos/" + repo, { headers: ghHeaders(), cache: "no-store" });
+        if (!r.ok) throw new Error("repo HTTP " + r.status);
+        var idx = await ghGetFile("pages/index.json", true);
+        if (!idx.exists) throw new Error("pages/index.json not found on branch " + branch);
+        authFailed = false; msg.textContent = "Connected. Reloading..."; setGhBadge();
+        setTimeout(function () { location.reload(); }, 500);
+      } catch (e) { msg.textContent = "Could not connect: " + (e && e.message || e); setGhBadge(); }
+    };
+    document.getElementById("gb10NotesClose").onclick = function () { notes.classList.remove("open"); };
+    document.getElementById("gb10NotesEditBtn").onclick = function () {
+      var ed = document.getElementById("gb10NotesEdit"), view = document.getElementById("gb10NotesView"), sb = document.getElementById("gb10NotesSave"), eb = document.getElementById("gb10NotesEditBtn");
+      if (!ed.hidden) { ed.hidden = true; view.hidden = false; sb.hidden = true; eb.textContent = "Edit"; }
+      else { ed.value = notesRaw; ed.hidden = false; view.hidden = true; sb.hidden = false; eb.textContent = "Cancel"; }
+    };
+    document.getElementById("gb10NotesSave").onclick = async function () {
+      var st = document.getElementById("gb10NotesStatus"), ed = document.getElementById("gb10NotesEdit");
+      st.textContent = "Saving...";
+      try {
+        var r = await fetch("/api/page-doc?page=" + encodeURIComponent(notesPid), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: ed.value }) });
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        notesRaw = ed.value;
+        document.getElementById("gb10NotesView").innerHTML = renderMarkdown(notesRaw);
+        document.getElementById("gb10NotesEditBtn").click();
+        st.textContent = "Saved to GitHub";
+      } catch (e) { st.textContent = "Save failed: " + (e && e.message || e); }
+    };
+  }
+  var notesRaw = "", notesPid = null;
+  function openGhModal(first) {
+    if (!modal) return;
+    var c = cfg();
+    document.getElementById("gb10Repo").value = c.repo || ("praveenpadamatidigital/" + DEFAULT_REPO_NAME);
+    document.getElementById("gb10Branch").value = c.branch;
+    document.getElementById("gb10Token").value = "";
+    document.getElementById("gb10Msg").textContent = first && configured() ? "GitHub rejected the saved token. Paste a new one." : "";
+    modal.classList.add("open");
+  }
+  async function openNotes(pid) {
+    notesPid = pid;
+    notes.classList.add("open");
+    var st = document.getElementById("gb10NotesStatus"); st.textContent = "Loading...";
+    document.getElementById("gb10NotesEdit").hidden = true; document.getElementById("gb10NotesView").hidden = false;
+    document.getElementById("gb10NotesSave").hidden = true; document.getElementById("gb10NotesEditBtn").textContent = "Edit";
+    try {
+      var r = await fetch("/api/page-doc?page=" + encodeURIComponent(pid), { cache: "no-store" });
+      var j = await r.json();
+      if (!r.ok) throw new Error(j && j.error || ("HTTP " + r.status));
+      notesRaw = j.content || "";
+      document.getElementById("gb10NotesView").innerHTML = renderMarkdown(notesRaw);
+      document.getElementById("gb10NotesPath").textContent = (j.mdPath || "") + "  (private repo " + cfg().repo + ")";
+      st.textContent = "";
+    } catch (e) { st.textContent = "Could not load notes: " + (e && e.message || e); }
+  }
+  function activePid() {
+    try { var p = JSON.parse(localStorage.getItem("mobile-arch-sketchpad-pages-v1") || "null"); return p && p.activePageId ? p.activePageId : null; } catch (_) { return null; }
+  }
+  function initUi() {
+    css(); buildModals();
+    ghBtn = document.createElement("button");
+    ghBtn.type = "button"; ghBtn.className = "btn"; ghBtn.id = "gb10SyncBtn";
+    ghBtn.onclick = function () { openGhModal(false); };
+    var doc = document.getElementById("docLinkAnchor");
+    if (doc && doc.parentNode) doc.parentNode.insertBefore(ghBtn, doc.nextSibling); else document.body.appendChild(ghBtn);
+    setGhBadge();
+    document.addEventListener("click", function (ev) {
+      var a = ev.target && ev.target.closest ? ev.target.closest("#docLinkAnchor") : null;
+      if (!a) return;
+      ev.preventDefault();
+      var m = (a.getAttribute("href") || "").match(/page=([^&]+)/);
+      var pid = m ? decodeURIComponent(m[1]) : (activePid() || "p1");
+      openNotes(pid);
+    }, true);
+    if (!configured()) openGhModal(false);
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initUi); else initUi();
+})();
+/* ===== end GB10 ===== */
+
 (() => {
   const PEN_COLORS = [
     { key: "ink", label: "Ink", hex: null },
