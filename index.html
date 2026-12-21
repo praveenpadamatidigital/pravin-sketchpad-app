@@ -1493,7 +1493,7 @@
       '<div class="gb10-row"><button type="button" id="gb10NotesEditBtn">Edit</button><button type="button" class="primary" id="gb10NotesSave" hidden>Save</button><button type="button" id="gb10NotesClose">Close</button><span class="gb10-muted" id="gb10NotesStatus"></span></div></div>';
     document.body.appendChild(notes);
     var msg = document.getElementById("gb10Msg");
-    document.getElementById("gb10Close").onclick = function () { modal.classList.remove("open"); };
+    document.getElementById("gb10Close").onclick = function () { ghModalDismissed = true; modal.classList.remove("open"); };
     document.getElementById("gb10Clear").onclick = function () { lsSet(LS_TOKEN, ""); document.getElementById("gb10Token").value = ""; msg.textContent = "Token removed from this browser."; setGhBadge(); };
     document.getElementById("gb10Save").onclick = async function () {
       var repo = document.getElementById("gb10Repo").value.trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/i, "").replace(/^\/+|\/+$/g, "");
@@ -1533,8 +1533,11 @@
     };
   }
   var notesRaw = "", notesPid = null;
+  var ghModalDismissed = false;
   function openGhModal(first) {
     if (!modal) return;
+    if (modal.classList.contains("open")) return;
+    if (first && ghModalDismissed) return;
     var c = cfg();
     document.getElementById("gb10Repo").value = c.repo || ("praveenpadamatidigital/" + DEFAULT_REPO_NAME);
     document.getElementById("gb10Branch").value = c.branch;
@@ -1565,7 +1568,7 @@
     css(); buildModals();
     ghBtn = document.createElement("button");
     ghBtn.type = "button"; ghBtn.className = "btn"; ghBtn.id = "gb10SyncBtn";
-    ghBtn.onclick = function () { openGhModal(false); };
+    ghBtn.onclick = function () { ghModalDismissed = false; openGhModal(false); };
     var doc = document.getElementById("docLinkAnchor");
     if (doc && doc.parentNode) doc.parentNode.insertBefore(ghBtn, doc.nextSibling); else document.body.appendChild(ghBtn);
     setGhBadge();
