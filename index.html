@@ -703,6 +703,7 @@
   var LS_ACTIVE = "sketchpad_gh_active_v1";
   var DEFAULT_REPO_NAME = "pravin-whiteboard-data";
   var DOMAINS = [
+    { folder: "Daily Planning", dir: "daily-planning" },
     { folder: "GenAI", dir: "genai" }, { folder: "System Design", dir: "system-design" },
     { folder: "Design Patterns", dir: "design-patterns" }, { folder: "Cloud AWS", dir: "cloud-aws" },
     { folder: "Cloud Azure", dir: "cloud-azure" }, { folder: "Cloud Solution Architect", dir: "cloud-solution-architect" }
@@ -825,6 +826,49 @@
     });
   }
 
+  // ---------- GB11: Daily Planning helpers (cloud mode) ----------
+  var DAILY_ID_RE = /^daily-plan-(\d{4})-(\d{2})-(\d{2})$/;
+  var DAILY_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  var DAILY_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  function dailyTodayId() { var d = new Date(); return "daily-plan-" + d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()); }
+  function dailyDate(id) {
+    var m = DAILY_ID_RE.exec(String(id || ""));
+    if (!m) return null;
+    var d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return (d.getMonth() === Number(m[2]) - 1 && d.getDate() === Number(m[3])) ? d : null;
+  }
+  function dailyName(id) { var d = dailyDate(id); return d ? "Daily Plan \u00b7 " + DAILY_MONTHS[d.getMonth()] + " " + d.getDate() : null; }
+  function dailyTemplateItems(id) {
+    var d = dailyDate(id) || new Date();
+    var label = DAILY_DAYS[d.getDay()] + " " + DAILY_MONTHS[d.getMonth()] + " " + pad2(d.getDate()) + ", " + d.getFullYear();
+    return [
+      { x: 30, id: "dp-header", kind: "box", color: "indigo", label: "DAILY EXECUTION BOARD \u00b7 " + label + "  (Draw arrows/lines to track execution flow)", y: 20, w: 1180, h: 58, shape: "rect", notes: "Fresh daily page created every morning. Pick top 3 outcomes before diving into tasks." },
+      { x: 30, id: "dp-lane1", kind: "box", color: "teal", label: "1 \u00b7 TOP 3 MUST-WIN OUTCOMES", y: 95, w: 360, h: 480, shape: "group" },
+      { x: 50, id: "dp-o1", kind: "box", color: "teal", label: "Outcome 1 (Main Build)\n(Write your #1 must-win outcome)", y: 145, w: 320, h: 110, shape: "rect" },
+      { x: 50, id: "dp-o2", kind: "box", color: "teal", label: "Outcome 2\n(Write your #2 must-win outcome)", y: 275, w: 320, h: 110, shape: "rect" },
+      { x: 50, id: "dp-o3", kind: "box", color: "teal", label: "Outcome 3 (Interview Prep)\n(Write your #3 must-win outcome)", y: 405, w: 320, h: 110, shape: "rect" },
+      { x: 420, id: "dp-lane2", kind: "box", color: "amber", label: "2 \u00b7 TIME-BLOCKED EXECUTION TRACK", y: 95, w: 440, h: 480, shape: "group" },
+      { x: 440, id: "dp-b1", kind: "box", color: "amber", label: "09:00-11:30 \u00b7 Deep Build Block\nArchitect Loop -> Spec -> LLM Build", y: 140, w: 400, h: 72, shape: "rect" },
+      { x: 440, id: "dp-b2", kind: "box", color: "amber", label: "11:45-13:00 \u00b7 Review & Verify\nDoD Checklist + challenges-log.md", y: 225, w: 400, h: 72, shape: "rect" },
+      { x: 440, id: "dp-b3", kind: "box", color: "amber", label: "14:30-16:00 \u00b7 Story Card / Cloud\nNext Card or Cloud Study", y: 310, w: 400, h: 72, shape: "rect" },
+      { x: 440, id: "dp-b4", kind: "box", color: "amber", label: "16:30-17:15 \u00b7 Interview Drill\nPython Patterns (MWF) / SysDesign (TT)", y: 395, w: 400, h: 72, shape: "rect" },
+      { x: 440, id: "dp-b5", kind: "box", color: "indigo", label: "18:00 \u00b7 Daily Prayer & Japa\n+ 5-Min Evening Wrap-Up", y: 480, w: 400, h: 72, shape: "rect" },
+      { x: 890, id: "dp-lane3", kind: "box", color: "rose", label: "3 \u00b7 BLOCKERS & RETROSPECT", y: 95, w: 320, h: 480, shape: "group" },
+      { x: 910, id: "dp-r1", kind: "box", color: "rose", label: "Blockers / Open Decisions\n(Write here as they appear)", y: 145, w: 280, h: 130, shape: "rect" },
+      { x: 910, id: "dp-r2", kind: "box", color: "emerald", label: "Wins Today\n(Completed & Verified)", y: 295, w: 280, h: 120, shape: "rect" },
+      { x: 910, id: "dp-r3", kind: "box", color: "indigo", label: "Tomorrow's #1 Priority\n(Set before shutdown)", y: 435, w: 280, h: 115, shape: "rect" }
+    ];
+  }
+  function dailyTemplateBoard(id) {
+    var items = dailyTemplateItems(id);
+    return { pageId: id, pageName: dailyName(id), folder: "Daily Planning", updatedAt: null, source: "init", clientId: "daily-plan-init", itemCount: items.length, items: items, docLink: "daily-planning/" + id + ".md", virtualDailyPlan: true };
+  }
+  function dailyMd(id) {
+    var d = dailyDate(id) || new Date();
+    var full = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][d.getDay()];
+    return "# Daily Plan \u2014 " + full + ", " + DAILY_MONTHS[d.getMonth()] + " " + d.getDate() + ", " + d.getFullYear() + "\n\n## Top 3 Must-Win Outcomes\n- [ ] **Outcome 1:** \n- [ ] **Outcome 2:** \n- [ ] **Outcome 3:** \n\n## Time-Blocked Execution Track\n- **09:00\u201311:30:** Deep Build (Architect Loop)\n- **11:45\u201313:00:** Code Review, DoD Verification & `challenges-log.md`\n- **14:30\u201316:00:** Story Card / Cloud Study\n- **16:30\u201317:15:** Interview Drill (Python Patterns MWF / System Design + STAR Tue/Thu)\n- **18:00:** Daily Prayer & Japa + 5-min Evening Wrap-up\n\n## Blockers & Decisions\n- \n\n## Evening Retrospect & Tomorrow's #1 Priority\n- \n";
+  }
+
   // ---------- catalog logic mirrored from live-server.js ----------
   function safePageId(raw) { return String(raw || "").trim().replace(/[^a-zA-Z0-9_-]/g, "") || "p1"; }
   function mappedRel(rel) {
@@ -888,9 +932,16 @@
         var disk = await readJsonFile(rel);
         if (!disk || typeof disk !== "object" || !(Array.isArray(disk.items) || typeof disk.pageId === "string")) continue;
         var name = disk && typeof disk.pageName === "string" && disk.pageName.trim() ? disk.pageName.trim().slice(0, 60) : prettyName(base);
+        if (fd.dir === "daily-planning" && dailyName(id2)) name = dailyName(id2);
         out.push({ id: id2, name: name, file: rel, folder: fd.folder, discovered: true });
         ids.add(id2); files.add(rel.toLowerCase());
       }
+    }
+    // GB11: today's Daily Planning page is always listed, even before its file exists in the repo (template served in memory).
+    var todayId = dailyTodayId();
+    if (!ids.has(todayId) && !removed.has(todayId) && pagesDirNames.indexOf(todayId + ".json") < 0) {
+      out.push({ id: todayId, name: dailyName(todayId), file: "daily-planning/" + todayId + ".json", folder: "Daily Planning", discovered: true, virtual: true });
+      ids.add(todayId);
     }
     return out;
   }
@@ -951,6 +1002,7 @@
     { folder: "Cloud AWS", phrases: ["cloud aws", "aws"] },
     { folder: "Cloud Azure", phrases: ["cloud azure", "azure"] },
     { folder: "GenAI", phrases: ["gen ai", "genai", "gen-ai", "generative ai"] },
+    { folder: "Daily Planning", phrases: ["daily planning", "daily plan", "daily plans", "todays plan", "today plan"] },
     { folder: "General", phrases: ["general"] }
   ];
   function normSpeech(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9+\s-]/g, " ").replace(/-/g, " ").replace(/\s+/g, " ").trim(); }
@@ -1033,6 +1085,7 @@
       var rel = await pageRel(pid);
       var f = await ghGetFile(rel);
       var board = f.exists ? parseJson(f.text) : null;
+      if ((!board || typeof board !== "object") && pid === dailyTodayId() && !(await removedIds()).has(pid)) board = dailyTemplateBoard(pid); // GB11: in-memory template; persisted on first save
       if (!board || typeof board !== "object") board = { pageId: pid, updatedAt: null, source: "init", clientId: null, itemCount: 0, items: [] };
       var out = Object.assign({}, board);
       out.docLink = rel.replace(/\.json$/i, ".md"); out.mdPath = out.docLink;
@@ -1058,6 +1111,9 @@
       if (pathname !== "/api/push") rec.syncIp = "github-pages";
       rec.docLink = srel.replace(/\.json$/i, ".md");
       await ghPutFile(srel, JSON.stringify(rec, null, 2), "Sketchpad: save " + srel);
+      if (dailyDate(spid) && srel.indexOf("daily-planning/") === 0) { // GB11: paired .md sidecar on first save
+        try { var dmd = await ghGetFile(rec.docLink, true); if (!dmd.exists) await ghPutFile(rec.docLink, dailyMd(spid), "Sketchpad: notes for " + spid); } catch (_) {}
+      }
       return jsonResponse({ ok: true, pageId: spid, updatedAt: ts, itemCount: items.length });
     }
     if (pathname === "/api/active-page") {
@@ -4684,7 +4740,7 @@
   function metaById(id) { return catalog.find(p => p.id === id) || pages.find(p => p.id === id) || null; }
   let serverFolders = [];
   function foldersInUse() {
-    const order = ["GenAI", "System Design", "Design Patterns", "Cloud AWS", "Cloud Azure", "Cloud Solution Architect", "General"];
+    const order = ["Daily Planning", "GenAI", "System Design", "Design Patterns", "Cloud AWS", "Cloud Azure", "Cloud Solution Architect", "General"];
     const present = new Set(catalog.map(p => p.folder || "General"));
     serverFolders.forEach(f => { if (f !== "General") present.add(f); });
     return order.filter(f => present.has(f)).concat(Array.from(present).filter(f => !order.includes(f)));
@@ -4781,7 +4837,39 @@
     if (typeof updateCanvasSize === "function") updateCanvasSize();
     if (typeof renderBoard === "function") renderBoard();
     if (typeof fitBoardToView === "function" && items.length) fitBoardToView(true);
+    gb11SyncUrlPage(pid);
     return true;
+  }
+  // GB11: keep the address bar in sync with the open page (?page=<id>) so refresh / shared links reopen the same page.
+  function gb11SyncUrlPage(pid) {
+    try {
+      if (!window.history || typeof window.history.replaceState !== "function" || !/^https?:$/.test(location.protocol)) return;
+      const u = new URL(location.href);
+      if (u.searchParams.get("page") === pid) return;
+      u.searchParams.set("page", pid);
+      window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);
+    } catch (_) {}
+  }
+  function gb11RequestedPage() {
+    try { return String(new URLSearchParams(location.search).get("page") || "").trim(); } catch (_) { return ""; }
+  }
+  function gb11TodayDailyId() {
+    const d = new Date(), p = n => String(n).padStart(2, "0");
+    return "daily-plan-" + d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
+  }
+  function gb11ResolveId(want) {
+    if (!want) return null;
+    if (pages.some(p => p.id === want)) return want;
+    const lw = want.toLowerCase();
+    const hit = pages.find(p => String(p.id).toLowerCase() === lw);
+    return hit ? hit.id : null;
+  }
+  function gb11FocusFolder(pid) {
+    const m = metaById(pid);
+    if (!m) return;
+    folderChoice = m.folder || "General";
+    try { localStorage.setItem("sketchpad_folder_choice_v1", folderChoice); } catch (_) {}
+    renderDropdowns();
   }
   async function openPageById(pid, opts) {
     opts = opts || {};
@@ -4989,10 +5077,28 @@
       const idx = await fetchCatalog();
       applyCatalog(idx);
       seenActiveSeq = Number(idx.activePageSeq) || 0;
-      let target = savedActiveId && pages.some(p => p.id === savedActiveId) ? savedActiveId : activePageId();
+      // GB11 boot target: ?page=<id> deep link (exact id, then case-insensitive) wins once on load;
+      // otherwise always open today's single Daily Planning page (auto-created by the server / cloud adapter if missing).
+      const requested = gb11RequestedPage();
+      const linked = gb11ResolveId(requested);
+      const todayId = gb11TodayDailyId();
+      let target;
+      if (linked) target = linked;
+      else if (pages.some(p => p.id === todayId)) target = todayId;
+      else target = savedActiveId && pages.some(p => p.id === savedActiveId) ? savedActiveId : activePageId();
       activePageIndex = Math.max(0, pages.findIndex(p => p.id === target));
       releaseCurrentPageMemory();
       await loadPageIntoMemory(target);
+      gb11FocusFolder(target);
+      if (requested && !linked) showStatus('Page "' + requested + '" not found \u2014 opened ' + ((metaById(target) || {}).name || target), false, 5000);
+      // Keep the shared active page aligned with what this tab opened, so other devices / voice polling stay consistent.
+      if (idx.activePageId !== target) {
+        try {
+          const ar = await fetch("/api/active-page", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pageId: target, source: linked ? "deeplink" : "daily-default" }) });
+          const ad = ar && ar.ok ? await ar.json() : null;
+          if (ad && ad.ok && typeof ad.activePageSeq !== "undefined") seenActiveSeq = Number(ad.activePageSeq) || seenActiveSeq;
+        } catch (_) {}
+      }
     } catch (_) {
       catalog = pages.map(p => ({ id: p.id, name: p.name, folder: "General" }));
       renderDropdowns();
