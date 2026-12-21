@@ -1,0 +1,14 @@
+# Never publish private whiteboard data or secrets from the app repo
+pages/
+genai/
+system-design/
+design-patterns/
+cloud-aws/
+cloud-azure/
+cloud-solution-architect/
+*.md
+!README.md
+.env
+.env.*
+*.token
+*.pem
