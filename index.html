@@ -486,6 +486,36 @@
     box-sizing: border-box;
   }
   .notes-modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  /* --- Zero-Cost Upgrades CSS --- */
+  #sketchCanvas { touch-action: none; }
+  .pg-qcap.listening { background: var(--accent, #2563eb); color: #fff; border-color: var(--accent, #2563eb); }
+  .related-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 2px 2px; font-size: 12px; width: 100%; }
+  .related-bar[hidden] { display: none; }
+  .related-label { color: var(--text-secondary); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; margin-right: 2px; }
+  .related-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border-default); background: var(--bg-card); color: var(--text-primary); font-size: 11.5px; font-weight: 500; cursor: pointer; transition: background 0.12s, border-color 0.12s; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .related-chip:hover { border-color: var(--accent, #2563eb); color: var(--accent, #2563eb); }
+  .streak-badge { display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: rgba(245, 158, 11, 0.16); color: #d97706; border: 1px solid rgba(245, 158, 11, 0.35); cursor: pointer; user-select: none; white-space: nowrap; }
+  .focus-toggle-btn.active { border-color: var(--accent, #2563eb); color: var(--accent, #2563eb); }
+  .timer-pill.collapsed { display: none !important; }
+  .shape-detail-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.58); z-index: 10050; display: none; align-items: center; justify-content: center; padding: 14px; }
+  .shape-detail-backdrop.open { display: flex; }
+  .shape-detail-modal { width: 460px; max-width: 100%; max-height: 90vh; overflow-y: auto; background: var(--bg-card); border: 1px solid var(--border-strong); border-radius: 14px; padding: 16px 18px; box-shadow: 0 20px 50px rgba(0,0,0,0.6); display: flex; flex-direction: column; gap: 10px; color: var(--text-primary); }
+  .shape-detail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .shape-detail-title { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .shape-detail-meta { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--bg-base); border: 1px solid var(--border-default); color: var(--text-secondary); }
+  .shape-detail-field { display: flex; flex-direction: column; gap: 4px; }
+  .shape-detail-field label { font-size: 11.5px; font-weight: 600; color: var(--text-secondary); }
+  .shape-detail-modal textarea, .shape-detail-modal input[type="number"] { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border-default); background: var(--bg-base); color: var(--text-primary); font-family: inherit; font-size: 13.5px; box-sizing: border-box; }
+  .shape-detail-swatches { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .sd-swatch { width: 26px; height: 26px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+  .sd-swatch.active { border-color: var(--text-primary); transform: scale(1.12); }
+  .shape-detail-shapes { display: flex; flex-wrap: wrap; gap: 6px; }
+  .sd-shape-btn.active { border-color: var(--accent, #2563eb); color: var(--accent, #2563eb); font-weight: 700; }
+  .shape-detail-size-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .sd-dim-wrap { display: flex; align-items: center; gap: 4px; }
+  .sd-dim-wrap input { text-align: center; }
+  .shape-detail-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px; }
+  .shape-detail-actions-left, .shape-detail-actions-right { display: flex; gap: 6px; }
 </style>
 </head>
 <body>
@@ -523,16 +553,21 @@
       <button type="button" class="btn" id="zoomFitBtn" title="Fit diagram to screen">Fit</button>
       <button type="button" class="btn" id="zoomInBtn" aria-label="Zoom in">+</button>
     </div>
-    <div class="timer-pill" id="timerPill" aria-label="Interview timer">
+    <button type="button" class="btn focus-toggle-btn active" id="focusTimerToggleBtn" title="Toggle Focus Timer &amp; Daily Streak">&#9201; Focus</button>
+    <div class="timer-pill" id="timerPill" aria-label="Focus and Interview timer">
       <select id="timerSelect" aria-label="Timer duration">
+        <option value="25">25m Focus</option>
+        <option value="50">50m Deep</option>
         <option value="5">5m</option>
         <option value="15">15m</option>
         <option value="30">30m</option>
         <option value="45" selected>45m</option>
+        <option value="custom">Custom&#8230;</option>
       </select>
       <span class="timer-display" id="timerDisplay">45:00</span>
       <button type="button" class="btn" id="timerStartBtn">Start</button>
       <button type="button" class="btn" id="timerResetBtn">Reset</button>
+      <span class="streak-badge" id="streakBadge" title="Daily Focus &amp; Planning Streak (click for stats)">&#128293; 0d</span>
     </div>
     <div class="btn-group">
       <button type="button" class="btn" id="tplBlankBtn">Ingestion (1–7)</button>
@@ -610,12 +645,14 @@
         <button type="button" class="ctx-btn" id="ctxEditDone">Done</button>
       </div>
       <div class="ctx-row" id="ctxActions">
+        <button type="button" class="ctx-btn" id="ctxDetailBtn" title="Open focused Detail Window">&#128269; Detail</button>
         <button type="button" class="ctx-btn" id="ctxEditBtn">Edit</button>
         <button type="button" class="ctx-btn" id="ctxNotesBtn" title="Write multi-paragraph hover notes">Notes</button>
         <button type="button" class="ctx-btn" id="ctxColorBtn">Color</button>
         <button type="button" class="ctx-btn" id="ctxBackBtn" title="Send behind other shapes">Send Back</button>
         <button type="button" class="ctx-btn" id="ctxDupBtn">Duplicate</button>
         <button type="button" class="ctx-btn danger" id="ctxDelBtn">Delete</button>
+        <button type="button" class="ctx-btn" id="ctxCloseBtn" title="Close selection">&#10005;</button>
       </div>
       <div class="ctx-row wrap" id="ctxShapeRow" style="display:none">
         <span class="ctx-label">Convert</span>
@@ -677,6 +714,67 @@
     <div class="notes-modal-actions">
       <button type="button" class="btn" id="notesModalCancel">Cancel</button>
       <button type="button" class="btn primary" id="notesModalSave">Save Notes</button>
+    </div>
+  </div>
+</div>
+
+<div class="shape-detail-backdrop" id="shapeDetailBackdrop" role="dialog" aria-modal="true" aria-label="Shape Detail Window">
+  <div class="shape-detail-modal">
+    <div class="shape-detail-head">
+      <div class="shape-detail-title"><span id="sdTitle">Shape Details</span><span class="shape-detail-meta" id="sdMeta">Box</span></div>
+      <button type="button" class="btn" id="sdCloseTop" aria-label="Close detail window">&#10005;</button>
+    </div>
+    <div class="shape-detail-field">
+      <label for="sdLabel">Label / Text</label>
+      <textarea id="sdLabel" rows="2" placeholder="Shape label or text..."></textarea>
+    </div>
+    <div class="shape-detail-field">
+      <label for="sdNotes">Notes</label>
+      <textarea id="sdNotes" rows="4" placeholder="Architecture notes, trade-offs, AWS/Azure details..."></textarea>
+    </div>
+    <div class="shape-detail-field">
+      <label>Color</label>
+      <div class="shape-detail-swatches" id="sdSwatches"></div>
+    </div>
+    <div class="shape-detail-field" id="sdShapeWrap">
+      <label>Shape</label>
+      <div class="shape-detail-shapes" id="sdShapeRow">
+        <button type="button" class="btn sd-shape-btn" data-sdshape="rect">Box</button>
+        <button type="button" class="btn sd-shape-btn" data-sdshape="diamond">Diamond</button>
+        <button type="button" class="btn sd-shape-btn" data-sdshape="database">DB</button>
+        <button type="button" class="btn sd-shape-btn" data-sdshape="cloud">Cloud</button>
+        <button type="button" class="btn sd-shape-btn" data-sdshape="ellipse">Circle</button>
+        <button type="button" class="btn sd-shape-btn" data-sdshape="queue">Queue</button>
+        <button type="button" class="btn sd-shape-btn" data-sdshape="group">VPC</button>
+      </div>
+    </div>
+    <div class="shape-detail-size-row" id="sdSizeRow">
+      <div class="shape-detail-field">
+        <label for="sdWidth">Width (px)</label>
+        <div class="sd-dim-wrap">
+          <button type="button" class="btn" id="sdWMinus">&#8722;</button>
+          <input type="number" id="sdWidth" min="48" max="2000" step="10" />
+          <button type="button" class="btn" id="sdWPlus">+</button>
+        </div>
+      </div>
+      <div class="shape-detail-field">
+        <label for="sdHeight">Height (px)</label>
+        <div class="sd-dim-wrap">
+          <button type="button" class="btn" id="sdHMinus">&#8722;</button>
+          <input type="number" id="sdHeight" min="36" max="2000" step="10" />
+          <button type="button" class="btn" id="sdHPlus">+</button>
+        </div>
+      </div>
+    </div>
+    <div class="shape-detail-actions">
+      <div class="shape-detail-actions-left">
+        <button type="button" class="btn" id="sdDuplicate">Duplicate</button>
+        <button type="button" class="btn danger" id="sdDelete" style="color:#ef4444;border-color:rgba(239,68,68,0.45)">Delete</button>
+      </div>
+      <div class="shape-detail-actions-right">
+        <button type="button" class="btn" id="sdCancel">Close</button>
+        <button type="button" class="btn primary" id="sdSave">Save</button>
+      </div>
     </div>
   </div>
 </div>
@@ -994,7 +1092,8 @@
   }
 
   // ---------- voice matcher (same scoring as live-server.js) ----------
-  var VOICE_FILLER = new Set("hey now we are going to review the load open show switch go page tab board whiteboard related about for me please a an of in on to hi hello ok okay can you lets let and is it this that our want wanna will would like see view display jump navigate take bring up into at with i my".split(" "));
+  var VOICE_FILLER = new Set("hey now we are going to review the load open show switch go page tab board whiteboard related about for me please a an of in on to hi hello ok okay can you lets let and is it this that our want wanna will would like see view display jump navigate take bring up into at with i my uh um erm".split(" "));
+  var SPOKEN_DIGITS = { one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9" };
   var FOLDER_HINTS = [
     { folder: "Design Patterns", phrases: ["design patterns", "design pattern"] },
     { folder: "System Design", phrases: ["system design", "system designs"] },
@@ -1005,8 +1104,31 @@
     { folder: "Daily Planning", phrases: ["daily planning", "daily plan", "daily plans", "todays plan", "today plan"] },
     { folder: "General", phrases: ["general"] }
   ];
-  function normSpeech(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9+\s-]/g, " ").replace(/-/g, " ").replace(/\s+/g, " ").trim(); }
+  function normSpeech(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9+\s-]/g, " ").replace(/-/g, " ").replace(/\b(one|two|three|four|five|six|seven|eight|nine)\b/g, function (m) { return SPOKEN_DIGITS[m] || m; }).replace(/\s+/g, " ").trim(); }
   function speechTokens(s) { return normSpeech(s).split(" ").filter(function (t) { return t && !VOICE_FILLER.has(t); }); }
+  function editDist(a, b) {
+    if (a === b) return 0;
+    var m = a.length, n = b.length;
+    if (Math.abs(m - n) > 2) return 3;
+    var prev = []; for (var j = 0; j <= n; j++) prev.push(j);
+    for (var i = 1; i <= m; i++) {
+      var cur = [i];
+      for (var k = 1; k <= n; k++) {
+        var cost = a[i - 1] === b[k - 1] ? 0 : 1;
+        cur[k] = Math.min(prev[k] + 1, cur[k - 1] + 1, prev[k - 1] + cost);
+      }
+      prev = cur;
+    }
+    return prev[n];
+  }
+  function phoneticKey(w) { return String(w || "").replace(/ck/g, "k").replace(/ph/g, "f"); }
+  function fuzzyTokenMatch(a, b) {
+    if (a === b) return true;
+    if (a.length < 3 || b.length < 3) return false; if (Math.min(a.length, b.length) === 3 && a[0] !== b[0]) return false;
+    if (editDist(a, b) <= 1) return true;
+    var pa = phoneticKey(a), pb = phoneticKey(b);
+    return pa.length >= 3 && pb.length >= 3 && editDist(pa, pb) <= 1;
+  }
   var HINT_WORDS = new Set(FOLDER_HINTS.reduce(function (acc, h) { return acc.concat(h.phrases.join(" ").split(" ")); }, []));
   function detectFolderHint(norm) {
     var padded = " " + norm + " ";
@@ -1015,25 +1137,30 @@
   }
   function matchPageQuery(query, catalog) {
     var norm = normSpeech(query), hint = detectFolderHint(norm), qTokens = speechTokens(norm), qJoined = qTokens.join(" ");
+    var pageNumMatch = norm.match(/\bpage\s+([1-9])\b/);
     var best = null, scored = [];
     catalog.forEach(function (p) {
-      var nameNorm = normSpeech(p.name), idNorm = normSpeech(String(p.id).replace(/_/g, " ")), nameTokens = speechTokens(nameNorm);
+      var nameNorm = normSpeech(p.name), idNorm = normSpeech(String(p.id).replace(/_/g, " ")), nameTokens = speechTokens(nameNorm), idTokens = idNorm.split(" ").filter(Boolean);
       var score = 0;
       if (qJoined && (qJoined === nameNorm || qJoined === idNorm || norm === nameNorm)) score += 100;
+      if (pageNumMatch && (idNorm === "p" + pageNumMatch[1] || (" " + nameNorm + " ").indexOf(" page " + pageNumMatch[1] + " ") >= 0)) score += 65;
       if (nameNorm && (" " + norm + " ").indexOf(" " + nameNorm + " ") >= 0) score += 60;
       else if (qJoined.length >= 3 && nameNorm.indexOf(qJoined) >= 0) score += 45;
       else if (qJoined.length >= 3 && qJoined.indexOf(nameNorm) >= 0) score += 45;
       var overlap = 0;
       nameTokens.forEach(function (t) {
         if (qTokens.indexOf(t) >= 0) overlap++;
-        else if (t.length >= 3 && qTokens.some(function (q) { return q.length >= 3 && (q.indexOf(t) >= 0 || t.indexOf(q) >= 0); })) overlap += 0.8;
+        else if (t.length >= 3 && qTokens.some(function (q) { return q.length >= 3 && (fuzzyTokenMatch(q, t) || (Math.min(q.length, t.length) >= 4 && (q.indexOf(t) >= 0 || t.indexOf(q) >= 0))); })) overlap += 0.85;
       });
       if (nameTokens.length) score += 40 * (overlap / nameTokens.length) + 6 * overlap;
-      qTokens.forEach(function (q) { if (q.length >= 3 && nameNorm.indexOf(q) >= 0 && nameTokens.indexOf(q) < 0) score += 12; });
+      qTokens.forEach(function (q) { if (q.length >= 4 && nameNorm.indexOf(q) >= 0 && nameTokens.indexOf(q) < 0) score += 12; });
       if (hint && p.folder === hint) score += 15;
       var specific = qTokens.filter(function (q) { return !HINT_WORDS.has(q); });
       var specificHits = 0;
-      specific.forEach(function (q) { if (nameTokens.indexOf(q) >= 0 || idNorm.split(" ").indexOf(q) >= 0 || (q.length >= 4 && nameNorm.indexOf(q) >= 0)) specificHits++; });
+      specific.forEach(function (q) {
+        if (nameTokens.indexOf(q) >= 0 || idTokens.indexOf(q) >= 0 || (q.length >= 4 && nameNorm.indexOf(q) >= 0)) specificHits += 1;
+        else if (q.length >= 3 && (nameTokens.some(function (t) { return fuzzyTokenMatch(q, t); }) || idTokens.some(function (t) { return fuzzyTokenMatch(q, t); }))) specificHits += 0.85;
+      });
       score += 30 * specificHits;
       if (hint && specific.length && !specificHits && normSpeech(p.name) === normSpeech(hint)) score -= 25;
       scored.push({ id: p.id, name: p.name, folder: p.folder, score: Math.round(score * 10) / 10 });
@@ -1043,6 +1170,7 @@
     var ok = best && best.score >= 20;
     return { match: ok ? best.page : null, score: best ? Math.round(best.score * 10) / 10 : 0, folderHint: hint, candidates: scored.slice(0, 3) };
   }
+  window.__sketchpadCloudMatch = matchPageQuery;
 
   // ---------- route the app's /api/* calls ----------
   async function bodyOf(input, init) {
@@ -2511,37 +2639,53 @@
     const sel = items.find(it => it.id === selectedId);
     return isResizable(sel) ? [sel] : [];
   }
-  function hitResizeHandle(spt) {
-    // spt is in screen CSS px; compare in screen space so zoom/pan are accounted for
+  function cornerPointsFor(it) {
+    return [
+      { corner: "nw", x: it.x, y: it.y },
+      { corner: "ne", x: it.x + it.w, y: it.y },
+      { corner: "sw", x: it.x, y: it.y + it.h },
+      { corner: "se", x: it.x + it.w, y: it.y + it.h }
+    ];
+  }
+  function hitResizeHandle(spt, isTouch) {
     const targets = resizeHandleTargets();
     const sel = targets.find(it => it.id === selectedId);
     const ordered = sel ? [sel].concat(targets.filter(it => it !== sel).reverse()) : targets.slice().reverse();
+    const hitR = Math.max(RESIZE_HIT_PX, isTouch ? 24 : 16);
     for (const it of ordered) {
-      const hx = (it.x + it.w) * zoom + panX, hy = (it.y + it.h) * zoom + panY;
-      if (Math.hypot(spt.x - hx, spt.y - hy) <= RESIZE_HIT_PX) return it;
+      const corners = (it.id === selectedId) ? cornerPointsFor(it) : [{ corner: "se", x: it.x + it.w, y: it.y + it.h }];
+      for (const cp of corners) {
+        const hx = cp.x * zoom + panX, hy = cp.y * zoom + panY;
+        if (Math.hypot(spt.x - hx, spt.y - hy) <= hitR) return { item: it, corner: cp.corner };
+      }
     }
     return null;
   }
   function drawResizeHandles(c, accent) {
     const targets = resizeHandleTargets();
     if (!targets.length) return;
-    const size = 13 / zoom, half = size / 2;
+    const size = 14 / zoom, half = size / 2;
     for (const it of targets) {
-      const cx = it.x + it.w, cy = it.y + it.h;
-      const active = resizeState && resizeState.id === it.id;
-      drawRoundedRect(c, cx - half, cy - half, size, size, 3.5 / zoom);
-      c.fillStyle = accent;
-      c.fill();
-      c.lineWidth = (active ? 3 : 2) / zoom;
-      c.strokeStyle = "#ffffff";
-      c.stroke();
-      // diagonal grip lines
-      c.beginPath();
-      c.strokeStyle = "rgba(255,255,255,0.9)";
-      c.lineWidth = 1.2 / zoom;
-      c.moveTo(cx - 3.2 / zoom, cy + 3.2 / zoom); c.lineTo(cx + 3.2 / zoom, cy - 3.2 / zoom);
-      c.moveTo(cx + 0.4 / zoom, cy + 3.2 / zoom); c.lineTo(cx + 3.2 / zoom, cy + 0.4 / zoom);
-      c.stroke();
+      const isSelItem = it.id === selectedId;
+      if (isSelItem) {
+        c.save();
+        c.setLineDash([5 / zoom, 4 / zoom]);
+        c.strokeStyle = accent;
+        c.lineWidth = 2 / zoom;
+        c.strokeRect(it.x - 3 / zoom, it.y - 3 / zoom, it.w + 6 / zoom, it.h + 6 / zoom);
+        c.restore();
+      }
+      const corners = isSelItem ? cornerPointsFor(it) : [{ corner: "se", x: it.x + it.w, y: it.y + it.h }];
+      for (const cp of corners) {
+        const cx = cp.x, cy = cp.y;
+        const active = resizeState && resizeState.id === it.id && resizeState.corner === cp.corner;
+        drawRoundedRect(c, cx - half, cy - half, size, size, 4 / zoom);
+        c.fillStyle = accent;
+        c.fill();
+        c.lineWidth = (active ? 3 : 2) / zoom;
+        c.strokeStyle = "#ffffff";
+        c.stroke();
+      }
     }
   }
 
@@ -2868,11 +3012,12 @@
         labelPending = { id: lh.id, sx: sp.x, sy: sp.y, pt: { x: pt.x, y: pt.y }, moved: false };
         return;
       }
-      const rh = hitResizeHandle(getScreenPt(e));
-      if (rh) {
+      const rhHit = hitResizeHandle(getScreenPt(e), e.pointerType === "touch");
+      if (rhHit) {
+        const rh = rhHit.item;
         pushHistory(items);
         selectedId = rh.id;
-        resizeState = { id: rh.id, offX: pt.x - (rh.x + rh.w), offY: pt.y - (rh.y + rh.h) };
+        resizeState = { id: rh.id, corner: rhHit.corner, origX: rh.x, origY: rh.y, origW: rh.w, origH: rh.h, startX: pt.x, startY: pt.y };
         popupHidden = true;
         syncUI();
         renderBoard();
@@ -2880,7 +3025,7 @@
       }
     }
 
-    // Press on the already-selected item (any mode except erase): drag moves it right away
+    if (window.__gb12LongPressTimer) { clearTimeout(window.__gb12LongPressTimer); window.__gb12LongPressTimer = null; }
     if (mode !== "erase" && mode !== "move" && selectedId) {
       const sel = items.find(i => i.id === selectedId);
       const hitSel = hitSelectable(pt.x, pt.y);
@@ -2894,12 +3039,25 @@
         return;
       }
     }
-    // Draw mode: pressing on an existing item waits to see if it is a tap (select + popup) or a drag (draw)
     if (mode === "draw") {
       const hitItem = hitSelectable(pt.x, pt.y);
       if (hitItem) {
         const sp = getScreenPt(e);
-        pendingPress = { id: hitItem.id, sx: sp.x, sy: sp.y, wasSelected: false };
+        pendingPress = { id: hitItem.id, sx: sp.x, sy: sp.y, wasSelected: false, longPressed: false };
+        window.__gb12LongPressTimer = setTimeout(() => {
+          window.__gb12LongPressTimer = null;
+          if (!pendingPress || pendingPress.id !== hitItem.id || pendingPress.wasSelected) return;
+          pendingPress.longPressed = true;
+          pendingPress.wasSelected = true;
+          selectedId = hitItem.id;
+          pushHistory(items);
+          const a = itemAnchor(hitItem);
+          dragState = { id: hitItem.id, dx: pt.x - a.x, dy: pt.y - a.y, last: { x: pt.x, y: pt.y }, moved: false };
+          popupHidden = false;
+          try { if (navigator.vibrate) navigator.vibrate(25); } catch (_) {}
+          syncUI();
+          renderBoard();
+        }, 400);
         return;
       }
     }
@@ -2991,8 +3149,8 @@
     }
     if (pendingPress && !pendingPress.wasSelected) {
       const sp = getScreenPt(e);
-      if (Math.hypot(sp.x - pendingPress.sx, sp.y - pendingPress.sy) > 8) {
-        // dragged: treat as a normal draw stroke starting from the press point
+      if (Math.hypot(sp.x - pendingPress.sx, sp.y - pendingPress.sy) > 10) {
+        if (window.__gb12LongPressTimer) { clearTimeout(window.__gb12LongPressTimer); window.__gb12LongPressTimer = null; }
         pendingPress = null;
         activeStroke = [startPoint, pt];
         scheduleRender();
@@ -3001,12 +3159,11 @@
     }
     if (pendingPress && dragState) {
       const sp = getScreenPt(e);
-      if (Math.hypot(sp.x - pendingPress.sx, sp.y - pendingPress.sy) > 6) dragState.moved = true;
+      if (Math.hypot(sp.x - pendingPress.sx, sp.y - pendingPress.sy) > 6) { dragState.moved = true; popupHidden = true; }
     }
     if (curveDrag) {
       const it = items.find(i => i.id === curveDrag.id);
       if (isArrow(it)) {
-        // handle sits on the curve midpoint M; control C = 2M - (P0 + P2) / 2
         const nx = 2 * pt.x - (it.x1 + it.x2) / 2, ny = 2 * pt.y - (it.y1 + it.y2) / 2;
         const mid = { x: (it.x1 + it.x2) / 2, y: (it.y1 + it.y2) / 2 };
         if (Math.hypot(pt.x - mid.x, pt.y - mid.y) < 6 / zoom) { delete it.cx; delete it.cy; }
@@ -3026,8 +3183,29 @@
     if (resizeState) {
       const it = items.find(i => i.id === resizeState.id);
       if (it && isResizable(it)) {
-        it.w = Math.max(MIN_RESIZE_W, (pt.x - resizeState.offX) - it.x);
-        it.h = Math.max(MIN_RESIZE_H, (pt.y - resizeState.offY) - it.y);
+        const dx = pt.x - resizeState.startX, dy = pt.y - resizeState.startY;
+        const c = resizeState.corner || "se";
+        if (c === "se") {
+          it.w = Math.max(MIN_RESIZE_W, resizeState.origW + dx);
+          it.h = Math.max(MIN_RESIZE_H, resizeState.origH + dy);
+        } else if (c === "sw") {
+          const newW = Math.max(MIN_RESIZE_W, resizeState.origW - dx);
+          it.x = resizeState.origX + (resizeState.origW - newW);
+          it.w = newW;
+          it.h = Math.max(MIN_RESIZE_H, resizeState.origH + dy);
+        } else if (c === "ne") {
+          const newH = Math.max(MIN_RESIZE_H, resizeState.origH - dy);
+          it.y = resizeState.origY + (resizeState.origH - newH);
+          it.w = Math.max(MIN_RESIZE_W, resizeState.origW + dx);
+          it.h = newH;
+        } else if (c === "nw") {
+          const newW = Math.max(MIN_RESIZE_W, resizeState.origW - dx);
+          const newH = Math.max(MIN_RESIZE_H, resizeState.origH - dy);
+          it.x = resizeState.origX + (resizeState.origW - newW);
+          it.y = resizeState.origY + (resizeState.origH - newH);
+          it.w = newW;
+          it.h = newH;
+        }
         scheduleRender();
       }
       return;
@@ -3094,13 +3272,21 @@
       renderBoard();
       return;
     }
+    if (window.__gb12LongPressTimer) { clearTimeout(window.__gb12LongPressTimer); window.__gb12LongPressTimer = null; }
     if (pendingPress) {
       const pp = pendingPress;
       pendingPress = null;
+      const didMove = !!(dragState && dragState.moved);
       if (dragState) { dragState = null; saveLocal(); }
-      // quick tap on an item: select it and show the contextual popup (no keyboard pop-up)
       selectedId = pp.id;
       popupEditing = false;
+      const nowTap = performance.now();
+      if (!didMove && !pp.longPressed && pp.wasSelected && window.__gb12LastTap && window.__gb12LastTap.id === pp.id && (nowTap - window.__gb12LastTap.t) < 360) {
+        window.__gb12LastTap = null;
+        if (typeof window.__gb12OpenShapeDetail === "function") window.__gb12OpenShapeDetail(pp.id);
+      } else {
+        window.__gb12LastTap = { id: pp.id, t: nowTap };
+      }
       syncUI();
       renderBoard();
       return;
@@ -3599,9 +3785,99 @@
       timerRemainingMs = 0;
       if (timerTick) { clearInterval(timerTick); timerTick = null; }
       try { if (navigator.vibrate) navigator.vibrate([300, 150, 300]); } catch (_) {}
+      recordDailyActivity("focus_complete");
     }
     timerStartBtn.textContent = timerRunning ? "Pause" : (done ? "Start" : (timerStarted ? "Resume" : "Start"));
     fsTimer.classList.toggle("visible", !!(focusMode && timerStarted));
+  }
+  let customTimerMins = 25;
+  const STREAK_KEY = "sketchpad_daily_streak_v1";
+  const FOCUS_VIS_KEY = "sketchpad_focus_visible_v1";
+  function todayIsoLocal() {
+    const d = new Date();
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+  function yesterdayIsoLocal() {
+    const d = new Date(); d.setDate(d.getDate() - 1);
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+  function loadDailyStreak() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STREAK_KEY) || "null");
+      if (raw && typeof raw === "object") {
+        return {
+          streak: Math.max(0, Number(raw.streak) || 0),
+          lastDate: raw.lastDate || "",
+          sessionsToday: raw.lastDate === todayIsoLocal() ? (Number(raw.sessionsToday) || 0) : 0,
+          totalSessions: Math.max(0, Number(raw.totalSessions) || 0)
+        };
+      }
+    } catch (_) {}
+    return { streak: 0, lastDate: "", sessionsToday: 0, totalSessions: 0 };
+  }
+  function renderDailyStreak() {
+    const badge = document.getElementById("streakBadge");
+    if (!badge) return;
+    const st = loadDailyStreak();
+    badge.textContent = "\uD83D\uDD25 " + st.streak + "d";
+    badge.title = "Daily Streak: " + st.streak + " day(s) | Focus sessions today: " + st.sessionsToday + " | Total: " + st.totalSessions;
+  }
+  function recordDailyActivity(reason) {
+    const st = loadDailyStreak();
+    const today = todayIsoLocal();
+    const yest = yesterdayIsoLocal();
+    if (st.lastDate !== today) {
+      st.streak = (st.lastDate === yest) ? (st.streak + 1) : 1;
+      st.lastDate = today;
+      st.sessionsToday = 0;
+    }
+    if (reason === "focus_complete") {
+      st.sessionsToday += 1;
+      st.totalSessions += 1;
+    }
+    try { localStorage.setItem(STREAK_KEY, JSON.stringify(st)); } catch (_) {}
+    renderDailyStreak();
+    return st;
+  }
+  window.__gb12RecordDailyActivity = recordDailyActivity;
+  window.__gb12LoadDailyStreak = loadDailyStreak;
+  const focusToggleBtn = document.getElementById("focusTimerToggleBtn");
+  let focusCollapsed = false;
+  try { focusCollapsed = localStorage.getItem(FOCUS_VIS_KEY) === "collapsed"; } catch (_) {}
+  function syncFocusTimerVisibility(isDailyPage) {
+    const show = isDailyPage ? true : !focusCollapsed;
+    timerPill.classList.toggle("collapsed", !show);
+    if (focusToggleBtn) focusToggleBtn.classList.toggle("active", show);
+    if (isDailyPage && timerSelect && !timerStarted && timerSelect.value === "45") {
+      timerSelect.value = "25";
+      timerTotalMs = 25 * 60 * 1000;
+      timerRemainingMs = timerTotalMs;
+      updateTimerUI();
+    }
+  }
+  window.__gb12SyncFocusTimerVisibility = syncFocusTimerVisibility;
+  if (focusToggleBtn) {
+    focusToggleBtn.addEventListener("click", () => {
+      const currentlyShown = !timerPill.classList.contains("collapsed");
+      focusCollapsed = currentlyShown;
+      try { localStorage.setItem(FOCUS_VIS_KEY, focusCollapsed ? "collapsed" : "open"); } catch (_) {}
+      timerPill.classList.toggle("collapsed", focusCollapsed);
+      focusToggleBtn.classList.toggle("active", !focusCollapsed);
+    });
+  }
+  const streakBadgeEl = document.getElementById("streakBadge");
+  if (streakBadgeEl) {
+    streakBadgeEl.addEventListener("click", () => {
+      const st = loadDailyStreak();
+      if (typeof window.__gb12ShowStatus === "function") {
+        window.__gb12ShowStatus("\uD83D\uDD25 " + st.streak + "-day streak \u00b7 " + st.sessionsToday + " focus session(s) today (" + st.totalSessions + " total)", false, 4500);
+      }
+    });
+  }
+  renderDailyStreak();
+  function selectedTimerMins() {
+    if (timerSelect.value === "custom") return customTimerMins;
+    return Math.max(1, Number(timerSelect.value) || 25);
   }
   timerStartBtn.addEventListener("click", () => {
     if (timerRunning) {
@@ -3622,7 +3898,7 @@
     timerRunning = false;
     timerStarted = false;
     if (timerTick) { clearInterval(timerTick); timerTick = null; }
-    timerTotalMs = Number(timerSelect.value) * 60 * 1000;
+    timerTotalMs = selectedTimerMins() * 60 * 1000;
     timerRemainingMs = timerTotalMs;
     updateTimerUI();
   });
@@ -3630,7 +3906,13 @@
     timerRunning = false;
     timerStarted = false;
     if (timerTick) { clearInterval(timerTick); timerTick = null; }
-    timerTotalMs = Number(timerSelect.value) * 60 * 1000;
+    if (timerSelect.value === "custom") {
+      const raw = prompt("Custom focus timer minutes (1-180):", String(customTimerMins));
+      const parsed = Number(raw);
+      if (raw !== null && Number.isFinite(parsed) && parsed >= 1 && parsed <= 180) customTimerMins = Math.round(parsed);
+      else { timerSelect.value = "25"; }
+    }
+    timerTotalMs = selectedTimerMins() * 60 * 1000;
     timerRemainingMs = timerTotalMs;
     updateTimerUI();
   });
@@ -3811,6 +4093,132 @@
     saveLocal();
     syncUI();
     renderBoard();
+  });
+
+  // ---------- Shape Detail Window Modal (Mobile Finger-Based Focus View) ----------
+  const sdBackdrop = document.getElementById("shapeDetailBackdrop");
+  const sdTitle = document.getElementById("sdTitle");
+  const sdMeta = document.getElementById("sdMeta");
+  const sdLabel = document.getElementById("sdLabel");
+  const sdNotes = document.getElementById("sdNotes");
+  const sdSwatches = document.getElementById("sdSwatches");
+  const sdShapeWrap = document.getElementById("sdShapeWrap");
+  const sdShapeRow = document.getElementById("sdShapeRow");
+  const sdSizeRow = document.getElementById("sdSizeRow");
+  const sdWidth = document.getElementById("sdWidth");
+  const sdHeight = document.getElementById("sdHeight");
+  let sdItemId = null, sdColorChoice = "ink", sdShapeChoice = "rect";
+
+  if (sdSwatches) {
+    PEN_COLORS.forEach(c => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "sd-swatch";
+      b.dataset.color = c.key;
+      b.title = c.label;
+      b.setAttribute("aria-label", c.label);
+      b.style.backgroundColor = c.hex || cssVar("--text-primary");
+      b.addEventListener("click", () => {
+        sdColorChoice = c.key;
+        sdSwatches.querySelectorAll(".sd-swatch").forEach(el => el.classList.toggle("active", el.dataset.color === sdColorChoice));
+      });
+      sdSwatches.appendChild(b);
+    });
+  }
+  if (sdShapeRow) {
+    sdShapeRow.querySelectorAll("[data-sdshape]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        sdShapeChoice = btn.dataset.sdshape;
+        sdShapeRow.querySelectorAll("[data-sdshape]").forEach(b => b.classList.toggle("active", b.dataset.sdshape === sdShapeChoice));
+      });
+    });
+  }
+  function openShapeDetail(id) {
+    const it = items.find(i => i.id === id);
+    if (!it || !sdBackdrop) return;
+    sdItemId = it.id;
+    sdColorChoice = it.color || "ink";
+    sdShapeChoice = it.kind === "box" ? shapeOf(it) : "rect";
+    sdTitle.textContent = (it.label && it.label.trim()) ? it.label.trim().split(/\r?\n/)[0].slice(0, 36) : "Shape Details";
+    sdMeta.textContent = it.kind === "box" ? ("Box · " + sdShapeChoice + (it.stepNum ? " #" + it.stepNum : "")) : it.kind.toUpperCase();
+    sdLabel.value = it.label || "";
+    sdNotes.value = it.notes || "";
+    sdSwatches.querySelectorAll(".sd-swatch").forEach(el => el.classList.toggle("active", el.dataset.color === sdColorChoice));
+    sdShapeWrap.style.display = it.kind === "box" ? "" : "none";
+    sdShapeRow.querySelectorAll("[data-sdshape]").forEach(b => b.classList.toggle("active", b.dataset.sdshape === sdShapeChoice));
+    const resizable = isResizable(it);
+    sdSizeRow.style.display = resizable ? "" : "none";
+    if (resizable) {
+      sdWidth.value = String(Math.round(it.w || 140));
+      sdHeight.value = String(Math.round(it.h || 80));
+    }
+    sdBackdrop.classList.add("open");
+    setTimeout(() => { try { sdLabel.focus(); } catch (_) {} }, 30);
+  }
+  function closeShapeDetail() {
+    if (!sdBackdrop) return;
+    sdBackdrop.classList.remove("open");
+    sdItemId = null;
+  }
+  window.__gb12OpenShapeDetail = openShapeDetail;
+  const ctxDetailBtn = document.getElementById("ctxDetailBtn");
+  if (ctxDetailBtn) ctxDetailBtn.addEventListener("click", () => { if (selectedId) openShapeDetail(selectedId); });
+  const ctxCloseBtn = document.getElementById("ctxCloseBtn");
+  if (ctxCloseBtn) ctxCloseBtn.addEventListener("click", () => { selectedId = null; popupEditing = false; popupColorsOpen = false; syncUI(); renderBoard(); });
+  document.getElementById("sdCloseTop").addEventListener("click", closeShapeDetail);
+  document.getElementById("sdCancel").addEventListener("click", closeShapeDetail);
+  sdBackdrop.addEventListener("click", (e) => { if (e.target === sdBackdrop) closeShapeDetail(); });
+  document.getElementById("sdWMinus").addEventListener("click", () => { sdWidth.value = String(Math.max(48, (Number(sdWidth.value) || 120) - 20)); });
+  document.getElementById("sdWPlus").addEventListener("click", () => { sdWidth.value = String(Math.min(2000, (Number(sdWidth.value) || 120) + 20)); });
+  document.getElementById("sdHMinus").addEventListener("click", () => { sdHeight.value = String(Math.max(36, (Number(sdHeight.value) || 80) - 20)); });
+  document.getElementById("sdHPlus").addEventListener("click", () => { sdHeight.value = String(Math.min(2000, (Number(sdHeight.value) || 80) + 20)); });
+  document.getElementById("sdSave").addEventListener("click", () => {
+    const it = items.find(i => i.id === sdItemId);
+    if (!it) { closeShapeDetail(); return; }
+    pushHistory(items);
+    it.label = sdLabel.value;
+    it.notes = sdNotes.value;
+    it.color = sdColorChoice;
+    if (it.kind === "box") it.shape = sdShapeChoice;
+    if (isResizable(it)) {
+      const nw = Number(sdWidth.value), nh = Number(sdHeight.value);
+      if (Number.isFinite(nw) && nw >= MIN_RESIZE_W) it.w = nw;
+      if (Number.isFinite(nh) && nh >= MIN_RESIZE_H) it.h = nh;
+    }
+    saveLocal();
+    syncUI();
+    renderBoard();
+    scheduleLiveSync();
+    closeShapeDetail();
+  });
+  document.getElementById("sdDuplicate").addEventListener("click", () => {
+    const it = items.find(i => i.id === sdItemId);
+    if (!it) return;
+    pushHistory(items);
+    const copy = JSON.parse(JSON.stringify(it));
+    copy.id = makeId();
+    moveItemBy(copy, 28, 28);
+    if (copy.kind === "box" && copy.stepNum !== null && copy.stepNum !== undefined) {
+      copy.stepNum = items.filter(i => i.kind === "box" && shapeOf(i) !== "group").length + 1;
+    }
+    items.push(copy);
+    selectedId = copy.id;
+    saveLocal();
+    syncUI();
+    renderBoard();
+    scheduleLiveSync();
+    closeShapeDetail();
+  });
+  document.getElementById("sdDelete").addEventListener("click", () => {
+    if (!sdItemId) return;
+    pushHistory(items);
+    items = items.filter(i => i.id !== sdItemId);
+    selectedId = null;
+    saveLocal();
+    syncUI();
+    renderBoard();
+    scheduleLiveSync();
+    closeShapeDetail();
   });
 
   // Quick floating tool switcher
@@ -4716,16 +5124,23 @@
     '<select class="btn" id="folderSelect" aria-label="Folder" title="Choose a concept-area folder"></select>' +
     '<span class="pg-lbl">Page</span>' +
     '<select class="btn" id="pageSelect" aria-label="Page" title="Choose a whiteboard page"></select>' +
-    '<button type="button" class="btn pg-voice" id="voicePageBtn" title="Voice: say a page name (or press V)">&#127908; Voice</button>' +
+    '<button type="button" class="btn pg-voice" id="voicePageBtn" title="Voice: say a page name or command: add task, add note, new page, undo (press V)">&#127908; Voice</button>' +
+    '<button type="button" class="btn pg-qcap" id="quickCaptureBtn" title="Quick Capture: speak a thought to drop a sticky note (press Q)">&#128221; Quick Capture</button>' +
     '<button type="button" class="btn" id="renamePageBtn" title="Rename current page">&#9998; Rename</button>' +
     '<button type="button" class="btn" id="deletePageBtn" title="Delete current page">&#10005; Delete</button>' +
     '<button type="button" class="btn page-tab-add" id="newPageBtn" title="Create a new blank page in the selected folder">+ New Page</button>' +
     '<a class="pg-doc" id="docLinkAnchor" href="/doc?page=p1" target="_blank" rel="noopener noreferrer" title="Open this page&#39;s Markdown notes">&#128196; Notes (.md) &#8599;</a>' +
     '<span class="pg-status" id="voiceStatus" hidden></span>';
   bar.appendChild(ctl);
+  const relatedBar = document.createElement("div");
+  relatedBar.className = "related-bar";
+  relatedBar.id = "relatedPagesBar";
+  relatedBar.hidden = true;
+  bar.appendChild(relatedBar);
   const folderSelect = document.getElementById("folderSelect");
   const pageSelect = document.getElementById("pageSelect");
   const voiceBtn = document.getElementById("voicePageBtn");
+  const quickCaptureBtn = document.getElementById("quickCaptureBtn");
   const voiceStatus = document.getElementById("voiceStatus");
   const docAnchor = document.getElementById("docLinkAnchor");
 
@@ -4737,6 +5152,7 @@
     voiceStatus.classList.toggle("listening", !!listening);
     if (!listening && ms !== 0) voiceToastTimer = setTimeout(() => { voiceStatus.hidden = true; }, ms || 3500);
   }
+  window.__gb12ShowStatus = showStatus;
   function metaById(id) { return catalog.find(p => p.id === id) || pages.find(p => p.id === id) || null; }
   let serverFolders = [];
   function foldersInUse() {
@@ -4961,36 +5377,249 @@
     } catch (_) { showStatus("Could not create page", false); }
   });
 
-  // ---------- Voice ----------
+  // ---------- Related Pages Auto-Linking ----------
+  const REL_STOP = new Set("the and for with from into this that your page plan daily board notes overview mind map v1 v2 l1 l2 l3".split(" "));
+  function relTokens(s) {
+    return String(s || "").toLowerCase().replace(/[^a-z0-9+\s-]/g, " ").replace(/[-_]+/g, " ").split(/\s+/).filter(t => t.length >= 3 && !REL_STOP.has(t));
+  }
+  function computeRelatedPages(currentMeta, boardItems, catalogList) {
+    if (!currentMeta || !Array.isArray(catalogList) || catalogList.length < 2) return [];
+    const curId = currentMeta.id;
+    const curFolder = currentMeta.folder || "General";
+    const titleTokens = new Set(relTokens((currentMeta.name || "") + " " + curId + " " + curFolder));
+    const boardText = (Array.isArray(boardItems) ? boardItems : []).map(it => ((it && it.label) || "") + " " + ((it && it.notes) || "")).join(" ");
+    const boardTokens = new Set(relTokens(boardText));
+    const boardLower = boardText.toLowerCase();
+    const scored = [];
+    for (const p of catalogList) {
+      if (!p || p.id === curId) continue;
+      let score = 0;
+      const pFolder = p.folder || "General";
+      if (pFolder === curFolder && curFolder !== "General") score += 15;
+      const pTokens = new Set(relTokens((p.name || "") + " " + p.id + " " + pFolder));
+      const pNameClean = String(p.name || "").toLowerCase().replace(/^l\d+\s+/, "").trim();
+      if (pNameClean.length >= 4 && boardLower.includes(pNameClean)) score += 24;
+      pTokens.forEach(tok => {
+        if (titleTokens.has(tok)) score += 12;
+        else if (boardTokens.has(tok)) score += 10;
+      });
+      if (score >= 10) scored.push({ id: p.id, name: p.name, folder: pFolder, score });
+    }
+    scored.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+    return scored.slice(0, 5);
+  }
+  function renderRelatedPages() {
+    if (!relatedBar) return;
+    const cur = metaById(activePageId());
+    const rels = computeRelatedPages(cur, items, catalog);
+    relatedBar.innerHTML = "";
+    if (!rels.length) { relatedBar.hidden = true; return; }
+    relatedBar.hidden = false;
+    const lbl = document.createElement("span");
+    lbl.className = "related-label";
+    lbl.textContent = "Related:";
+    relatedBar.appendChild(lbl);
+    rels.forEach(r => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "related-chip";
+      btn.title = "Jump to " + r.name + " (" + r.folder + ")";
+      btn.textContent = "\uD83D\uDD17 " + r.name;
+      btn.addEventListener("click", () => { openPageById(r.id); });
+      relatedBar.appendChild(btn);
+    });
+  }
+  function checkDailyPageActivity() {
+    const cur = metaById(activePageId());
+    const isDaily = !!(cur && ((cur.folder === "Daily Planning") || /^daily-plan-/i.test(cur.id || "")));
+    if (typeof window.__gb12SyncFocusTimerVisibility === "function") window.__gb12SyncFocusTimerVisibility(isDaily);
+    if (isDaily && typeof window.__gb12RecordDailyActivity === "function") window.__gb12RecordDailyActivity("daily_plan");
+  }
+  const _origRenderDropdowns = renderDropdowns;
+  renderDropdowns = function () {
+    _origRenderDropdowns();
+    renderRelatedPages();
+    checkDailyPageActivity();
+  };
+  let relDebounce = null;
+  const _origSaveLocal = saveLocal;
+  saveLocal = function () {
+    _origSaveLocal();
+    clearTimeout(relDebounce);
+    relDebounce = setTimeout(() => { renderRelatedPages(); checkDailyPageActivity(); }, 450);
+  };
+
+  // ---------- Non-overlapping Placement + Voice Task / Note / Page Actions ----------
+  function findFreeSpot(w, h) {
+    const viewW = (canvasSize.w || 900) / zoom;
+    const viewH = (canvasSize.h || 600) / zoom;
+    const cx = (-panX) / zoom + viewW / 2 - w / 2;
+    const cy = (-panY) / zoom + viewH / 2 - h / 2;
+    const pad = 18;
+    function overlaps(x, y) {
+      for (const it of items) {
+        if (!it || typeof it.x !== "number" || typeof it.y !== "number") continue;
+        const iw = it.w || 120, ih = it.h || 60;
+        if (x < it.x + iw + pad && x + w + pad > it.x && y < it.y + ih + pad && y + h + pad > it.y) return true;
+      }
+      return false;
+    }
+    const offsets = [[0,0],[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1],[2,0],[0,2],[-2,0],[0,-2],[2,1],[1,2],[2,2]];
+    for (const [ox, oy] of offsets) {
+      const tx = Math.max(24, Math.round(cx + ox * (w + 24)));
+      const ty = Math.max(24, Math.round(cy + oy * (h + 24)));
+      if (!overlaps(tx, ty)) return { x: tx, y: ty };
+    }
+    return { x: Math.max(24, Math.round(cx + 24 * (items.length % 6))), y: Math.max(24, Math.round(cy + 24 * (items.length % 6))) };
+  }
+  function addVoiceTask(text) {
+    const clean = String(text || "").trim();
+    if (!clean) return null;
+    const w = Math.min(300, Math.max(190, clean.length * 8 + 48));
+    const lines = Math.max(1, Math.ceil(clean.length / 26));
+    const h = Math.max(66, 36 + lines * 22);
+    const pos = findFreeSpot(w, h);
+    pushHistory(items);
+    const box = {
+      id: makeId(), kind: "box", shape: "rect",
+      x: pos.x, y: pos.y, w, h,
+      label: "\u2610 " + clean,
+      color: "teal", stepNum: null
+    };
+    items.push(box);
+    selectedId = box.id;
+    saveLocal();
+    syncUI();
+    renderBoard();
+    scheduleLiveSync();
+    return box;
+  }
+  function addVoiceNote(text) {
+    const clean = String(text || "").trim();
+    if (!clean) return null;
+    const w = 180;
+    const lines = Math.max(2, Math.ceil(clean.length / 20));
+    const h = Math.min(260, Math.max(110, 40 + lines * 20));
+    const pos = findFreeSpot(w, h);
+    pushHistory(items);
+    const note = {
+      id: makeId(), kind: "sticky",
+      x: pos.x, y: pos.y, w, h,
+      label: clean,
+      color: "amber"
+    };
+    items.push(note);
+    selectedId = note.id;
+    saveLocal();
+    syncUI();
+    renderBoard();
+    scheduleLiveSync();
+    return note;
+  }
+  async function createVoicePage(title) {
+    const clean = String(title || "").trim().slice(0, 60);
+    if (!clean) return null;
+    const folder = folderChoice === FOLDER_ALL ? "All" : folderChoice;
+    flushCurrentIfDirty();
+    const res = await fetch("/api/pages/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ folder, name: clean }) });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    applyCatalog(await fetchCatalog());
+    if (data && data.page) {
+      await openPageById(data.page.id, { force: true });
+      return data.page;
+    }
+    return null;
+  }
+  function parseVoiceCommand(transcript) {
+    const raw = String(transcript || "").trim();
+    const cleaned = raw.replace(/^(?:(?:hey|ok|okay|please|uh|um|erm)\s+)+/i, "").trim();
+    if (!cleaned) return { action: "empty" };
+    if (/^undo(?:\s+(?:that|last|action|step))?$/i.test(cleaned)) return { action: "undo" };
+    let m = cleaned.match(/^(?:add|create|new)\s+task\s+(.+)$/i);
+    if (m && m[1].trim()) return { action: "add_task", text: m[1].trim() };
+    m = cleaned.match(/^(?:add|create|new|quick)\s+(?:sticky\s+note|sticky|note)\s+(.+)$/i);
+    if (m && m[1].trim()) return { action: "add_note", text: m[1].trim() };
+    m = cleaned.match(/^(?:new|create|add)\s+page\s+(.+)$/i);
+    if (m && m[1].trim()) return { action: "new_page", title: m[1].trim() };
+    return { action: "navigate", query: cleaned };
+  }
+
+  // ---------- Voice + Quick Capture (en-IN) ----------
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  let recog = null, listening = false;
+  let recog = null, listening = false, voiceMode = "command";
   function voiceUnavailableReason() {
     if (!SR) return "Voice needs Chrome or Edge with speech recognition.";
-    if (!window.isSecureContext) return "Browser voice works on http://localhost:8766 in Chrome/Edge (the mic needs localhost or HTTPS, not a plain LAN IP).";
+    if (!window.isSecureContext) return "Browser voice works on http://localhost:8766 or HTTPS (mic needs secure context).";
     return null;
   }
   function stopListening() {
     listening = false;
     voiceBtn.classList.remove("listening");
+    if (quickCaptureBtn) quickCaptureBtn.classList.remove("listening");
     try { if (recog) recog.stop(); } catch (_) {}
   }
-  function toggleVoice() {
+  function toggleVoice(captureMode) {
+    const targetMode = captureMode === "quick_note" ? "quick_note" : "command";
     const why = voiceUnavailableReason();
-    if (why) { showStatus(why, false, 6000); return; }
-    if (listening) { stopListening(); voiceStatus.hidden = true; return; }
+    if (why) {
+      if (targetMode === "quick_note") {
+        const typed = prompt("Quick Capture sticky note (voice needs localhost/HTTPS):");
+        if (typed && typed.trim()) { addVoiceNote(typed.trim()); showStatus("\uD83D\uDCDD Added note", false, 3000); }
+      } else {
+        showStatus(why, false, 6000);
+      }
+      return;
+    }
+    if (listening) {
+      const wasSame = voiceMode === targetMode;
+      stopListening();
+      voiceStatus.hidden = true;
+      if (wasSame) return;
+    }
+    voiceMode = targetMode;
     recog = new SR();
-    recog.lang = "en-US";
+    recog.lang = "en-IN";
     recog.interimResults = false;
     recog.continuous = false;
     recog.onresult = async (ev) => {
       const transcript = ev.results && ev.results[0] && ev.results[0][0] ? String(ev.results[0][0].transcript || "").trim() : "";
+      const usedMode = voiceMode;
       stopListening();
       if (!transcript) { showStatus("No speech detected", false); return; }
+      if (usedMode === "quick_note") {
+        addVoiceNote(transcript);
+        showStatus("\uD83D\uDCDD Note: \"" + transcript.slice(0, 48) + "\"", false, 3500);
+        return;
+      }
+      const cmd = parseVoiceCommand(transcript);
+      if (cmd.action === "undo") {
+        doUndo();
+        showStatus("\uD83C\uDFA4 Undo", false, 2500);
+        return;
+      }
+      if (cmd.action === "add_task") {
+        addVoiceTask(cmd.text);
+        showStatus("\uD83C\uDFA4 Added task: \"" + cmd.text.slice(0, 44) + "\"", false, 3500);
+        return;
+      }
+      if (cmd.action === "add_note") {
+        addVoiceNote(cmd.text);
+        showStatus("\uD83C\uDFA4 Added note: \"" + cmd.text.slice(0, 44) + "\"", false, 3500);
+        return;
+      }
+      if (cmd.action === "new_page") {
+        try {
+          const p = await createVoicePage(cmd.title);
+          showStatus(p ? ("\uD83C\uDFA4 Created page \"" + p.name + "\"") : "Could not create page", false, 3500);
+        } catch (_) { showStatus("Could not create page", false); }
+        return;
+      }
       try {
-        const res = await fetch("/api/active-page", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query: transcript, source: "voice" }) });
+        const res = await fetch("/api/active-page", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query: cmd.query || transcript, source: "voice" }) });
         const data = await res.json();
         if (data && data.ok && data.pageId) {
-          seenActiveSeq = data.activePageSeq; // this device already follows it
+          seenActiveSeq = data.activePageSeq;
           if (folderChoice !== FOLDER_ALL && data.folder && folderChoice !== data.folder) folderChoice = FOLDER_ALL;
           if (!catalog.some(p => p.id === data.pageId)) applyCatalog(await fetchCatalog());
           await openPageById(data.pageId, { force: data.pageId === loadedPageId ? false : undefined });
@@ -5004,29 +5633,59 @@
     recog.onerror = (ev) => {
       stopListening();
       const err = ev && ev.error;
-      if (err === "not-allowed" || err === "service-not-allowed") showStatus("Microphone blocked. Browser voice works on http://localhost:8766 in Chrome/Edge (mic needs localhost or HTTPS).", false, 6000);
+      if (err === "not-allowed" || err === "service-not-allowed") showStatus("Microphone blocked. Browser voice works on http://localhost:8766 or HTTPS.", false, 6000);
       else if (err === "no-speech") showStatus("No speech detected", false);
       else showStatus("Voice error: " + (err || "unknown"), false);
     };
-    recog.onend = () => { if (listening) { listening = false; voiceBtn.classList.remove("listening"); if (!voiceStatus.hidden && voiceStatus.classList.contains("listening")) voiceStatus.hidden = true; } };
+    recog.onend = () => {
+      if (listening) {
+        listening = false;
+        voiceBtn.classList.remove("listening");
+        if (quickCaptureBtn) quickCaptureBtn.classList.remove("listening");
+        if (!voiceStatus.hidden && voiceStatus.classList.contains("listening")) voiceStatus.hidden = true;
+      }
+    };
     try {
       recog.start();
       listening = true;
-      voiceBtn.classList.add("listening");
-      showStatus("Listening\u2026 say a page name", true, 0);
+      if (voiceMode === "quick_note" && quickCaptureBtn) {
+        quickCaptureBtn.classList.add("listening");
+        showStatus("Quick Capture\u2026 speak your note", true, 0);
+      } else {
+        voiceBtn.classList.add("listening");
+        showStatus("Listening (en-IN)\u2026 say a command or page name", true, 0);
+      }
     } catch (_) { showStatus("Could not start voice", false); }
   }
-  voiceBtn.addEventListener("click", () => { voiceBtn.blur(); toggleVoice(); });
+  voiceBtn.addEventListener("click", () => { voiceBtn.blur(); toggleVoice("command"); });
+  if (quickCaptureBtn) quickCaptureBtn.addEventListener("click", () => { quickCaptureBtn.blur(); toggleVoice("quick_note"); });
   window.addEventListener("keydown", (e) => {
-    if ((e.key !== "v" && e.key !== "V") || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Escape") {
+      const sd = document.getElementById("shapeDetailBackdrop");
+      if (sd && sd.classList.contains("open")) { sd.classList.remove("open"); return; }
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key;
+    if (k !== "v" && k !== "V" && k !== "q" && k !== "Q") return;
     const t = e.target;
     const tag = t && t.tagName ? t.tagName.toLowerCase() : "";
     if (tag === "input" || tag === "textarea" || tag === "select" || (t && t.isContentEditable)) return;
     const nm = document.getElementById("notesModalBackdrop");
     if (nm && nm.classList.contains("open")) return;
+    const sd = document.getElementById("shapeDetailBackdrop");
+    if (sd && sd.classList.contains("open")) return;
     e.preventDefault();
-    toggleVoice();
+    toggleVoice((k === "q" || k === "Q") ? "quick_note" : "command");
   });
+  window.__sketchpadUpgrades = {
+    parseVoiceCommand,
+    computeRelatedPages,
+    addVoiceTask,
+    addVoiceNote,
+    loadDailyStreak: () => window.__gb12LoadDailyStreak ? window.__gb12LoadDailyStreak() : null,
+    recordDailyActivity: (r) => window.__gb12RecordDailyActivity ? window.__gb12RecordDailyActivity(r) : null,
+    openShapeDetail: (id) => window.__gb12OpenShapeDetail ? window.__gb12OpenShapeDetail(id) : null
+  };
 
   // ---------- Cross-device active page (voice / API switches) ----------
   async function pollActivePage() {
