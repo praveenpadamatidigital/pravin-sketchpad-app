@@ -489,6 +489,15 @@
   /* --- Zero-Cost Upgrades CSS --- */
   #sketchCanvas { touch-action: none; }
   .pg-qcap.listening { background: var(--accent, #2563eb); color: #fff; border-color: var(--accent, #2563eb); }
+  /* --- Local Whisper + Wispr Flow Dictation Bar CSS --- */
+  .pg-engine { font-size: 11.5px; font-weight: 600; padding: 4px 8px; border-radius: 999px; border: 1px solid var(--border-default); background: var(--bg-card); color: var(--text-secondary); cursor: pointer; white-space: nowrap; }
+  .pg-engine.whisper-on { border-color: #16a34a; color: #16a34a; background: rgba(22, 163, 74, 0.10); }
+  .pg-voice.recording, .pg-qcap.recording { background: #dc2626 !important; color: #fff !important; border-color: #dc2626 !important; animation: pgRecPulse 1.1s infinite; }
+  @keyframes pgRecPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.72; } }
+  .pg-cmd-input { height: 28px; min-width: 175px; max-width: 240px; flex: 0 1 210px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border-default); background: var(--bg-base); color: var(--text-primary); font-family: inherit; font-size: 12px; outline: none; transition: border-color 0.15s, box-shadow 0.15s; box-sizing: border-box; }
+  .pg-cmd-input:focus { border-color: var(--accent, #2563eb); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18); }
+  .pg-cmd-input::placeholder { color: var(--text-secondary); opacity: 0.8; }
+
   .related-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 2px 2px; font-size: 12px; width: 100%; }
   .related-bar[hidden] { display: none; }
   .related-label { color: var(--text-secondary); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; margin-right: 2px; }
@@ -1368,6 +1377,8 @@
       if (lib && Array.isArray(lib.icons)) lib.icons.forEach(function (ic) { if (ic && typeof ic.url === "string" && ic.url.charAt(0) === "/") ic.url = BASE + ic.url.slice(1); });
       return jsonResponse(lib);
     }
+    if (pathname === "/api/whisper-status") return jsonResponse({ ok: true, available: false, running: false, mode: "cloud" });
+    if (pathname === "/api/transcribe") return jsonResponse({ ok: false, error: "Local Whisper is available on the laptop server only" }, 404);
     if (pathname === "/api/snapshots") return jsonResponse({ ok: true, count: 0, snapshots: [] });
     if (pathname === "/api/snapshot") return jsonResponse({ ok: false, error: "Snapshots are saved on the laptop server only" }, 404);
     return jsonResponse({ error: "not found" }, 404);
@@ -5126,6 +5137,8 @@
     '<select class="btn" id="pageSelect" aria-label="Page" title="Choose a whiteboard page"></select>' +
     '<button type="button" class="btn pg-voice" id="voicePageBtn" title="Voice: say a page name or command: add task, add note, new page, undo (press V)">&#127908; Voice</button>' +
     '<button type="button" class="btn pg-qcap" id="quickCaptureBtn" title="Quick Capture: speak a thought to drop a sticky note (press Q)">&#128221; Quick Capture</button>' +
+    '<button type="button" class="btn pg-engine" id="voiceEngineBtn" hidden title="Switch voice engine between Laptop Whisper (offline) and Browser Web Speech">&#127897; Whisper</button>' +
+    '<input type="text" class="pg-cmd-input" id="voiceCmdInput" placeholder="Type or dictate (Wispr Flow)&#8230; Ctrl+K" aria-label="Voice or typed command" autocomplete="off" spellcheck="false">' +
     '<button type="button" class="btn" id="renamePageBtn" title="Rename current page">&#9998; Rename</button>' +
     '<button type="button" class="btn" id="deletePageBtn" title="Delete current page">&#10005; Delete</button>' +
     '<button type="button" class="btn page-tab-add" id="newPageBtn" title="Create a new blank page in the selected folder">+ New Page</button>' +
@@ -5545,37 +5558,317 @@
     return { action: "navigate", query: cleaned };
   }
 
-  // ---------- Voice + Quick Capture (en-IN) ----------
+
+  // ---------- Shared Voice / Dictation Command Executor ----------
+  async function executeVoiceTranscript(transcript, usedMode, engineLabel) {
+    const clean = String(transcript || "").trim();
+    if (!clean) { showStatus("No speech detected", false); return; }
+    const tag = engineLabel ? ("[" + engineLabel + "] ") : "";
+    if (usedMode === "quick_note") {
+      addVoiceNote(clean);
+      showStatus("\uD83D\uDCDD " + tag + 'Note: "' + clean.slice(0, 48) + '"', false, 3500);
+      return;
+    }
+    const cmd = parseVoiceCommand(clean);
+    if (cmd.action === "empty") { showStatus("No command detected", false); return; }
+    if (cmd.action === "undo") {
+      doUndo();
+      showStatus("\uD83C\uDFA4 " + tag + "Undo", false, 2500);
+      return;
+    }
+    if (cmd.action === "add_task") {
+      addVoiceTask(cmd.text);
+      showStatus("\uD83C\uDFA4 " + tag + 'Added task: "' + cmd.text.slice(0, 44) + '"', false, 3500);
+      return;
+    }
+    if (cmd.action === "add_note") {
+      addVoiceNote(cmd.text);
+      showStatus("\uD83C\uDFA4 " + tag + 'Added note: "' + cmd.text.slice(0, 44) + '"', false, 3500);
+      return;
+    }
+    if (cmd.action === "new_page") {
+      try {
+        const p = await createVoicePage(cmd.title);
+        showStatus(p ? ("\uD83C\uDFA4 " + tag + 'Created page "' + p.name + '"') : "Could not create page", false, 3500);
+      } catch (_) { showStatus("Could not create page", false); }
+      return;
+    }
+    try {
+      const res = await fetch("/api/active-page", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query: cmd.query || clean, source: "voice" }) });
+      const data = await res.json();
+      if (data && data.ok && data.pageId) {
+        seenActiveSeq = data.activePageSeq;
+        if (folderChoice !== FOLDER_ALL && data.folder && folderChoice !== data.folder) folderChoice = FOLDER_ALL;
+        if (!catalog.some(p => p.id === data.pageId)) applyCatalog(await fetchCatalog());
+        await openPageById(data.pageId, { force: data.pageId === loadedPageId ? false : undefined });
+        renderDropdowns();
+        showStatus("\uD83C\uDFA4 " + tag + '"' + clean + '" \u2192 ' + (data.name || data.pageId), false, 4000);
+      } else {
+        showStatus("\uD83C\uDFA4 " + tag + 'No page matched "' + clean + '"', false, 4000);
+      }
+    } catch (_) { showStatus("Voice lookup failed (server offline?)", false); }
+  }
+
+  // ---------- Voice + Local Whisper (16 kHz Mono WAV) + Quick Capture ----------
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const voiceEngineBtn = document.getElementById("voiceEngineBtn");
+  const voiceCmdInput = document.getElementById("voiceCmdInput");
+  const ENGINE_STORAGE_KEY = "sketchpad_voice_engine";
+  let whisperInfo = { available: false, running: false, httpsPort: 8767, lanIp: "192.168.0.104" };
+  let useWhisperEngine = false;
   let recog = null, listening = false, voiceMode = "command";
+  let wRec = null; // active Whisper MediaStream/AudioContext recorder
+
+  function renderEngineBadge() {
+    if (!voiceEngineBtn) return;
+    if (!whisperInfo.available) {
+      voiceEngineBtn.hidden = true;
+      useWhisperEngine = false;
+      return;
+    }
+    voiceEngineBtn.hidden = false;
+    voiceEngineBtn.classList.toggle("whisper-on", useWhisperEngine);
+    voiceEngineBtn.innerHTML = useWhisperEngine ? "&#127897; Whisper" : "&#127760; Web Speech";
+    voiceEngineBtn.title = useWhisperEngine
+      ? "Using Laptop Whisper (offline, zero cost). Click to switch to Browser Web Speech."
+      : "Using Browser Web Speech (en-IN). Click to switch to Laptop Whisper.";
+  }
+
+  if (voiceEngineBtn) {
+    voiceEngineBtn.addEventListener("click", () => {
+      voiceEngineBtn.blur();
+      if (!whisperInfo.available) return;
+      useWhisperEngine = !useWhisperEngine;
+      try { localStorage.setItem(ENGINE_STORAGE_KEY, useWhisperEngine ? "whisper" : "webspeech"); } catch (_) {}
+      renderEngineBadge();
+      showStatus(useWhisperEngine ? "Voice engine: Laptop Whisper (offline)" : "Voice engine: Browser Web Speech (en-IN)", false, 2500);
+    });
+  }
+
+  (async function detectLocalWhisper() {
+    try {
+      const res = await fetch("/api/whisper-status?t=" + Date.now(), { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && data.available) {
+        whisperInfo = {
+          available: true,
+          running: !!data.running,
+          httpsPort: data.httpsPort || 8767,
+          lanIp: data.lanIp || "192.168.0.104"
+        };
+        let pref = null;
+        try { pref = localStorage.getItem(ENGINE_STORAGE_KEY); } catch (_) {}
+        useWhisperEngine = pref !== "webspeech";
+        renderEngineBadge();
+      }
+    } catch (_) {}
+  })();
+
+  function encodeWav16kMono(chunks, inputSampleRate) {
+    let totalLen = 0;
+    for (let i = 0; i < chunks.length; i++) totalLen += chunks[i].length;
+    const merged = new Float32Array(totalLen);
+    let offset = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      merged.set(chunks[i], offset);
+      offset += chunks[i].length;
+    }
+    const targetRate = 16000;
+    let samples;
+    if (inputSampleRate === targetRate) {
+      samples = merged;
+    } else {
+      const ratio = inputSampleRate / targetRate;
+      const outLen = Math.max(1, Math.floor(merged.length / ratio));
+      samples = new Float32Array(outLen);
+      for (let i = 0; i < outLen; i++) {
+        const srcIdx = i * ratio;
+        const idx0 = Math.floor(srcIdx);
+        const idx1 = Math.min(idx0 + 1, merged.length - 1);
+        const frac = srcIdx - idx0;
+        samples[i] = merged[idx0] * (1 - frac) + merged[idx1] * frac;
+      }
+    }
+    const buf = new ArrayBuffer(44 + samples.length * 2);
+    const view = new DataView(buf);
+    function writeStr(pos, str) { for (let i = 0; i < str.length; i++) view.setUint8(pos + i, str.charCodeAt(i)); }
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + samples.length * 2, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, 1, true); // mono
+    view.setUint32(24, targetRate, true);
+    view.setUint32(28, targetRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, samples.length * 2, true);
+    let pos = 44;
+    for (let i = 0; i < samples.length; i++, pos += 2) {
+      const s = Math.max(-1, Math.min(1, samples[i]));
+      view.setInt16(pos, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+    }
+    return new Blob([buf], { type: "audio/wav" });
+  }
+
+  function clearVoiceButtons() {
+    voiceBtn.classList.remove("listening", "recording");
+    if (quickCaptureBtn) quickCaptureBtn.classList.remove("listening", "recording");
+  }
+
+  function lanHttpsTip() {
+    const ip = (whisperInfo && whisperInfo.lanIp) || location.hostname || "192.168.0.104";
+    const port = (whisperInfo && whisperInfo.httpsPort) || 8767;
+    return "Mic needs HTTPS on LAN: open https://" + ip + ":" + port + "/ or use the Dictation bar \u2192";
+  }
+
+  function stopListening(opts) {
+    listening = false;
+    clearVoiceButtons();
+    try { if (recog) recog.stop(); } catch (_) {}
+    if (wRec) {
+      const rec = wRec;
+      wRec = null;
+      rec.stop(!(opts && opts.cancel));
+    }
+  }
+
+  async function startWhisperRecording(targetMode) {
+    if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showStatus(lanHttpsTip(), false, 7000);
+      if (voiceCmdInput) { try { voiceCmdInput.focus(); } catch (_) {} }
+      return;
+    }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
+    } catch (err) {
+      showStatus("Microphone blocked or unavailable. Use HTTPS or the Dictation bar.", false, 6000);
+      return;
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const audioCtx = new AC();
+    const source = audioCtx.createMediaStreamSource(stream);
+    const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+    const chunks = [];
+    const startedAt = Date.now();
+    let spokeAt = 0;
+    let lastSoundAt = startedAt;
+    let stopped = false;
+
+    const finalize = async (shouldTranscribe) => {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(maxTimer);
+      listening = false;
+      wRec = null;
+      clearVoiceButtons();
+      try { processor.disconnect(); } catch (_) {}
+      try { source.disconnect(); } catch (_) {}
+      try { stream.getTracks().forEach(t => t.stop()); } catch (_) {}
+      const sr = audioCtx.sampleRate || 48000;
+      try { audioCtx.close(); } catch (_) {}
+      if (!shouldTranscribe || chunks.length === 0) {
+        if (!voiceStatus.hidden && voiceStatus.classList.contains("listening")) voiceStatus.hidden = true;
+        return;
+      }
+      showStatus("\u23F3 Transcribing (Whisper)\u2026", true, 0);
+      try {
+        const wavBlob = encodeWav16kMono(chunks, sr);
+        const res = await fetch("/api/transcribe", {
+          method: "POST",
+          headers: { "Content-Type": "audio/wav" },
+          body: wavBlob
+        });
+        const data = await res.json();
+        if (!res.ok || !data || !data.ok) {
+          showStatus("Whisper error: " + ((data && data.error) || ("HTTP " + res.status)), false, 5000);
+          return;
+        }
+        if (!data.text) {
+          showStatus("No speech detected (Whisper)", false, 3000);
+          return;
+        }
+        await executeVoiceTranscript(data.text, targetMode, "Whisper " + (data.ms ? data.ms + "ms" : ""));
+      } catch (e) {
+        showStatus("Whisper transcription failed (server offline?)", false, 4500);
+      }
+    };
+
+    processor.onaudioprocess = (ev) => {
+      if (stopped) return;
+      const input = ev.inputBuffer.getChannelData(0);
+      chunks.push(new Float32Array(input));
+      let sum = 0;
+      for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+      const rms = Math.sqrt(sum / input.length);
+      const now = Date.now();
+      if (rms > 0.015) {
+        if (!spokeAt) spokeAt = now;
+        lastSoundAt = now;
+      } else {
+        if (spokeAt && (now - lastSoundAt) > 1800) {
+          finalize(true);
+        } else if (!spokeAt && (now - startedAt) > 8000) {
+          finalize(true);
+        }
+      }
+    };
+
+    source.connect(processor);
+    processor.connect(audioCtx.destination);
+    const maxTimer = setTimeout(() => finalize(true), 12000);
+
+    wRec = { stop: finalize };
+    listening = true;
+    voiceMode = targetMode;
+    if (targetMode === "quick_note" && quickCaptureBtn) {
+      quickCaptureBtn.classList.add("recording");
+      showStatus("\uD83D\uDD34 Recording note (Whisper)\u2026 tap again to stop", true, 0);
+    } else {
+      voiceBtn.classList.add("recording");
+      showStatus("\uD83D\uDD34 Recording (Whisper)\u2026 tap again to stop", true, 0);
+    }
+  }
+
   function voiceUnavailableReason() {
-    if (!SR) return "Voice needs Chrome or Edge with speech recognition.";
-    if (!window.isSecureContext) return "Browser voice works on http://localhost:8766 or HTTPS (mic needs secure context).";
+    if (!window.isSecureContext) return lanHttpsTip();
+    if (!SR) return "Voice needs Chrome or Edge with speech recognition (or Laptop Whisper).";
     return null;
   }
-  function stopListening() {
-    listening = false;
-    voiceBtn.classList.remove("listening");
-    if (quickCaptureBtn) quickCaptureBtn.classList.remove("listening");
-    try { if (recog) recog.stop(); } catch (_) {}
-  }
+
   function toggleVoice(captureMode) {
     const targetMode = captureMode === "quick_note" ? "quick_note" : "command";
+    if (listening) {
+      const wasSame = voiceMode === targetMode;
+      // If Whisper is recording and same button pressed, stop & transcribe immediately!
+      if (wRec && wasSame) {
+        stopListening({ cancel: false });
+        return;
+      }
+      stopListening({ cancel: true });
+      voiceStatus.hidden = true;
+      if (wasSame) return;
+    }
+
+    if (useWhisperEngine && whisperInfo.available) {
+      startWhisperRecording(targetMode);
+      return;
+    }
+
     const why = voiceUnavailableReason();
     if (why) {
       if (targetMode === "quick_note") {
-        const typed = prompt("Quick Capture sticky note (voice needs localhost/HTTPS):");
+        const typed = prompt("Quick Capture sticky note (" + why + "):");
         if (typed && typed.trim()) { addVoiceNote(typed.trim()); showStatus("\uD83D\uDCDD Added note", false, 3000); }
       } else {
-        showStatus(why, false, 6000);
+        showStatus(why, false, 7000);
+        if (!window.isSecureContext && voiceCmdInput) { try { voiceCmdInput.focus(); } catch (_) {} }
       }
       return;
-    }
-    if (listening) {
-      const wasSame = voiceMode === targetMode;
-      stopListening();
-      voiceStatus.hidden = true;
-      if (wasSame) return;
     }
     voiceMode = targetMode;
     recog = new SR();
@@ -5585,63 +5878,20 @@
     recog.onresult = async (ev) => {
       const transcript = ev.results && ev.results[0] && ev.results[0][0] ? String(ev.results[0][0].transcript || "").trim() : "";
       const usedMode = voiceMode;
-      stopListening();
-      if (!transcript) { showStatus("No speech detected", false); return; }
-      if (usedMode === "quick_note") {
-        addVoiceNote(transcript);
-        showStatus("\uD83D\uDCDD Note: \"" + transcript.slice(0, 48) + "\"", false, 3500);
-        return;
-      }
-      const cmd = parseVoiceCommand(transcript);
-      if (cmd.action === "undo") {
-        doUndo();
-        showStatus("\uD83C\uDFA4 Undo", false, 2500);
-        return;
-      }
-      if (cmd.action === "add_task") {
-        addVoiceTask(cmd.text);
-        showStatus("\uD83C\uDFA4 Added task: \"" + cmd.text.slice(0, 44) + "\"", false, 3500);
-        return;
-      }
-      if (cmd.action === "add_note") {
-        addVoiceNote(cmd.text);
-        showStatus("\uD83C\uDFA4 Added note: \"" + cmd.text.slice(0, 44) + "\"", false, 3500);
-        return;
-      }
-      if (cmd.action === "new_page") {
-        try {
-          const p = await createVoicePage(cmd.title);
-          showStatus(p ? ("\uD83C\uDFA4 Created page \"" + p.name + "\"") : "Could not create page", false, 3500);
-        } catch (_) { showStatus("Could not create page", false); }
-        return;
-      }
-      try {
-        const res = await fetch("/api/active-page", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query: cmd.query || transcript, source: "voice" }) });
-        const data = await res.json();
-        if (data && data.ok && data.pageId) {
-          seenActiveSeq = data.activePageSeq;
-          if (folderChoice !== FOLDER_ALL && data.folder && folderChoice !== data.folder) folderChoice = FOLDER_ALL;
-          if (!catalog.some(p => p.id === data.pageId)) applyCatalog(await fetchCatalog());
-          await openPageById(data.pageId, { force: data.pageId === loadedPageId ? false : undefined });
-          renderDropdowns();
-          showStatus('\uD83C\uDFA4 "' + transcript + '" \u2192 ' + (data.name || data.pageId), false, 4000);
-        } else {
-          showStatus('\uD83C\uDFA4 No page matched "' + transcript + '"', false, 4000);
-        }
-      } catch (_) { showStatus("Voice lookup failed (server offline?)", false); }
+      stopListening({ cancel: true });
+      await executeVoiceTranscript(transcript, usedMode, "");
     };
     recog.onerror = (ev) => {
-      stopListening();
+      stopListening({ cancel: true });
       const err = ev && ev.error;
-      if (err === "not-allowed" || err === "service-not-allowed") showStatus("Microphone blocked. Browser voice works on http://localhost:8766 or HTTPS.", false, 6000);
+      if (err === "not-allowed" || err === "service-not-allowed") showStatus("Microphone blocked. " + lanHttpsTip(), false, 6000);
       else if (err === "no-speech") showStatus("No speech detected", false);
       else showStatus("Voice error: " + (err || "unknown"), false);
     };
     recog.onend = () => {
-      if (listening) {
+      if (listening && !wRec) {
         listening = false;
-        voiceBtn.classList.remove("listening");
-        if (quickCaptureBtn) quickCaptureBtn.classList.remove("listening");
+        clearVoiceButtons();
         if (!voiceStatus.hidden && voiceStatus.classList.contains("listening")) voiceStatus.hidden = true;
       }
     };
@@ -5657,9 +5907,50 @@
       }
     } catch (_) { showStatus("Could not start voice", false); }
   }
+
+  // ---------- Compact Command / Dictation Input Bar (Wispr Flow / Gboard) ----------
+  let cmdPauseTimer = null;
+  async function submitCmdInput(sourceLabel) {
+    if (!voiceCmdInput) return;
+    clearTimeout(cmdPauseTimer);
+    cmdPauseTimer = null;
+    const val = String(voiceCmdInput.value || "").trim();
+    if (!val) return;
+    voiceCmdInput.value = "";
+    await executeVoiceTranscript(val, "command", sourceLabel || "Dictate");
+  }
+  if (voiceCmdInput) {
+    voiceCmdInput.addEventListener("input", () => {
+      clearTimeout(cmdPauseTimer);
+      const val = String(voiceCmdInput.value || "").trim();
+      if (val.length < 2) return;
+      cmdPauseTimer = setTimeout(() => { submitCmdInput("Dictate"); }, 800);
+    });
+    voiceCmdInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submitCmdInput("Cmd");
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        clearTimeout(cmdPauseTimer);
+        cmdPauseTimer = null;
+        voiceCmdInput.value = "";
+        voiceCmdInput.blur();
+      }
+    });
+  }
+
   voiceBtn.addEventListener("click", () => { voiceBtn.blur(); toggleVoice("command"); });
   if (quickCaptureBtn) quickCaptureBtn.addEventListener("click", () => { quickCaptureBtn.blur(); toggleVoice("quick_note"); });
   window.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "k" || e.key === "K")) {
+      if (voiceCmdInput) {
+        e.preventDefault();
+        voiceCmdInput.focus();
+        voiceCmdInput.select();
+        return;
+      }
+    }
     if (e.key === "Escape") {
       const sd = document.getElementById("shapeDetailBackdrop");
       if (sd && sd.classList.contains("open")) { sd.classList.remove("open"); return; }
@@ -5677,6 +5968,7 @@
     e.preventDefault();
     toggleVoice((k === "q" || k === "Q") ? "quick_note" : "command");
   });
+
   window.__sketchpadUpgrades = {
     parseVoiceCommand,
     computeRelatedPages,
