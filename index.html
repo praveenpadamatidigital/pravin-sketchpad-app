@@ -789,8 +789,11 @@
 </div>
 <script src="js/folder-discovery.js"></script>
 <script src="js/voice-typing.js"></script>
+<script src="js/voice-commands.js"></script>
 <script src="js/voice-color.js"></script>
 <script src="js/free-spot.js"></script>
+<script src="js/voice-words.js"></script>
+<script src="js/voice-box.js"></script>
 <script>
 
 /* ===== GB10: Cloud (GitHub) mode for always-on GitHub Pages hosting =====
@@ -1731,19 +1734,56 @@
     const found = PEN_COLORS.find(c => c.key === key);
     return (found && found.hex) ? found.hex : cssVar("--text-primary");
   }
-  // A box can have a border colour of its own (item.borderColor, set by voice). Without it, border and text share item.color.
+  // ---------- Colours of the separate parts of a box ----------
+  // item.color colours the border and the text together (colour buttons). Voice can also set one part only:
+  //   borderColor, textColor   a PEN_COLORS key
+  //   fillColor                a FILL_COLORS key: the background
+  const FILL_COLORS = { // dark enough for white text, except white itself
+    green: "#166534", blue: "#1E40AF", red: "#991B1B", amber: "#92400E", white: "#F8FAFC", black: "#000000"
+  };
   let colorPreviewId = null; // shape just coloured by voice: show its real border although it is selected
   function borderColorOf(item) { return resolveColor(item.borderColor || item.color); }
-  function setBorderColorByVoice(id, colorKey) {
-    const it = items.find(i => i.id === id);
-    if (!it) return false;
-    if (!(inlineEdit && inlineEdit.id === id)) pushHistory(items); // while the label is open, commitInlineEdit() records the undo step
-    if ((it.kind === "box" && !isIconItem(it)) || it.kind === "sticky") it.borderColor = colorKey;
-    else it.color = colorKey; // arrows, lines, text and icons have no separate border
-    colorPreviewId = id;
+  function textColorOf(item) {
+    if (item.textColor) return resolveColor(item.textColor);
+    if (FILL_COLORS[item.fillColor]) return item.fillColor === "white" ? "#0F172A" : "#FFFFFF";
+    return resolveColor(item.color);
+  }
+  function setPart(it, field, value) { if (value) it[field] = value; else delete it[field]; }
+
+  // Colour one part of a shape. asked is a colour command from js/voice-color.js.
+  function applyColor(it, asked) {
+    const key = asked.color === "default" ? null : asked.color;
+    const isBox = it.kind === "box" && !isIconItem(it);
+    if (it.kind === "sticky" && asked.part === "background") it.color = STICKY_STYLES[key] ? key : "amber";
+    else if (!isBox && it.kind !== "sticky") it.color = key || "ink"; // arrows, lines, text and icons have one colour
+    else if (asked.part === "background") setPart(it, "fillColor", FILL_COLORS[asked.name] ? asked.name : key === "ink" ? null : key);
+    else setPart(it, asked.part === "text" ? "textColor" : "borderColor", key);
+  }
+  // Runs a spoken colour command on the named box, or on the shape with this id. Returns { message } for the user, or null
+  // when the words name a box that does not exist: then they were not a command.
+  function colorByVoice(id, asked) {
+    const it = asked.boxName ? window.VoiceBox.find(asked.boxName, items, id) : items.find(i => i.id === id);
+    if (asked.boxName && !it) return null;
+    if (!asked.color) return { message: "I do not have " + asked.name + ". Say green, blue, red, orange, black or white." };
+    if (!it) return { message: "Tap a box first, then say the colour." };
+    if (!(inlineEdit && inlineEdit.id === it.id)) pushHistory(items); // while the label is open, commitInlineEdit() records the undo step
+    applyColor(it, asked);
+    colorPreviewId = it.id;
     saveLocal();
     renderBoard();
-    return true;
+    const part = asked.part[0].toUpperCase() + asked.part.slice(1);
+    return { message: part + " is now " + (asked.color === "default" ? "back to normal" : asked.name) + "." };
+  }
+  // Voice: add text to a box, and colour its border when a colour was said too. One undo step.
+  function writeInBox(it, text, colorAsked) {
+    if (inlineEdit) commitInlineEdit();
+    pushHistory(items);
+    it.label = window.VoiceBox.addTo(it.label, text);
+    if (colorAsked && colorAsked.color) applyColor(it, colorAsked);
+    selectedId = it.id;
+    saveLocal();
+    syncUI();
+    renderBoard();
   }
   function makeId() {
     return "item_" + Math.random().toString(36).slice(2, 10);
@@ -2523,7 +2563,12 @@
         shapePath(c, shape, item.x, item.y, item.w, item.h);
         c.fillStyle = isSel ? accentTint : bgElev;
         if (shape === "group") c.fillStyle = isSel ? accentTint : "rgba(148, 163, 184, 0.06)";
+        if (FILL_COLORS[item.fillColor]) {
+          c.fillStyle = FILL_COLORS[item.fillColor];
+          if (shape === "group") c.globalAlpha = 0.35; // a section stays lighter than the boxes in it
+        }
         c.fill();
+        c.globalAlpha = 1;
         c.lineWidth = isSel ? 2.6 : 1.9;
         c.strokeStyle = isSel && item.id !== colorPreviewId ? accent : borderColorOf(item);
         if (shape === "group") c.setLineDash([8, 6]);
@@ -2538,7 +2583,7 @@
           const display = hasText ? prefix + item.label.trim() : (isGroup ? prefix : prefix + "Tap to label");
           if (display) {
             c.font = (isGroup ? "600 " : "500 ") + "14px system-ui, -apple-system, sans-serif";
-            c.fillStyle = hasText || prefix ? stroke : textTert;
+            c.fillStyle = hasText || prefix || FILL_COLORS[item.fillColor] ? textColorOf(item) : textTert;
             c.textBaseline = "middle";
             const lc = labelCenter(item);
             if (isGroup && lc.align === "left" && !(item.labelOffsetX || item.labelOffsetY)) {
@@ -2845,7 +2890,8 @@
     // record undo only if changed
     const before = JSON.parse(ie.before);
     const prev = before.find(i => i.id === ie.id);
-    if (it && prev && ((prev.label || "") !== (it.label || "") || prev.borderColor !== it.borderColor || prev.color !== it.color)) history.push(before);
+    const changed = ["label", "color", "borderColor", "textColor", "fillColor"].some(k => (prev && prev[k] || "") !== (it && it[k] || ""));
+    if (it && prev && changed) history.push(before);
     closeInlineEdit(true);
     syncUI();
     renderBoard();
@@ -4148,7 +4194,7 @@
       if (!sel) return;
       pushHistory(items);
       sel.color = c.key;
-      delete sel.borderColor; // the colour buttons colour the border and the text together
+      delete sel.borderColor; delete sel.textColor; // the colour buttons colour the border and the text together
       saveLocal();
       renderBoard();
     });
@@ -4279,7 +4325,7 @@
     pushHistory(items);
     it.label = sdLabel.value;
     it.notes = sdNotes.value;
-    if (it.color !== sdColorChoice) delete it.borderColor; // a new colour here applies to the border and the text
+    if (it.color !== sdColorChoice) { delete it.borderColor; delete it.textColor; } // a new colour here applies to the border and the text
     it.color = sdColorChoice;
     if (it.kind === "box") it.shape = sdShapeChoice;
     if (isResizable(it)) {
@@ -5679,7 +5725,7 @@
 
   // ---------- Shared Voice / Dictation Command Executor ----------
   async function executeVoiceTranscript(transcript, usedMode, engineLabel) {
-    const clean = String(transcript || "").trim();
+    const clean = window.VoiceWords.fix(transcript).trim();
     if (!clean) { showStatus("No speech detected", false); return; }
     const tag = engineLabel ? ("[" + engineLabel + "] ") : "";
     if (usedMode === "quick_note") {
@@ -5687,10 +5733,15 @@
       showStatus("\uD83D\uDCDD " + tag + 'Note: "' + clean.slice(0, 48) + '"', false, 3500);
       return;
     }
-    const colorAsked = window.VoiceColor ? window.VoiceColor.parse(clean) : { text: clean, color: null };
-    if (colorAsked.color && !colorAsked.text) {
-      const done = setBorderColorByVoice(selectedId, colorAsked.color);
-      showStatus("\uD83C\uDFA4 " + tag + (done ? "Border is now " + colorAsked.color : "Tap a box first, then say the colour"), false, 4000);
+    const { text: words, command: colorAsked } = window.VoiceCommands.parse(clean);
+    const done = colorAsked && !words ? colorByVoice(selectedId, colorAsked) : null;
+    if (done) { showStatus("\uD83C\uDFA4 " + tag + done.message, false, 5000); return; }
+    // "In outcome 1 write farmer registration completed", also with "... and change the color to green" at the end.
+    const fill = window.VoiceBox.parse(words || clean, items, selectedId);
+    if (fill) {
+      if (fill.box) writeInBox(fill.box, fill.text, colorAsked);
+      const name = fill.box ? (fill.box.label || "").split("\n")[0].slice(0, 30) : "";
+      showStatus("\uD83C\uDFA4 " + tag + (fill.box ? 'Written in "' + name + '"' : 'I could not find one box called "' + fill.missing + '"'), false, 5000);
       return;
     }
     const cmd = parseVoiceCommand(clean);
@@ -6013,9 +6064,10 @@
     recog = new SR();
     recog.lang = "en-IN";
     recog.interimResults = false;
+    recog.maxAlternatives = 5;
     recog.continuous = false;
     recog.onresult = async (ev) => {
-      const transcript = ev.results && ev.results[0] && ev.results[0][0] ? String(ev.results[0][0].transcript || "").trim() : "";
+      const transcript = ev.results && ev.results[0] ? window.VoiceWords.best(Array.from(ev.results[0], guess => guess.transcript)).trim() : "";
       const usedMode = voiceMode;
       stopListening({ cancel: true });
       await executeVoiceTranscript(transcript, usedMode, "");
@@ -6067,12 +6119,19 @@
         start: typing => startWhisperRecording("typing", typing),
         stop: cancel => { if (wRec && voiceMode === "typing") stopListening({ cancel }); }
       },
-      // "Change the color to green" colours the border of the box being edited. Notes boxes have no border, so there it is typed.
+      // "Change the border color to green" colours the box being edited. Notes boxes have no colours, so there it is typed.
       takeCommand: (fieldId, itemId, spoken) => {
-        if (!window.VoiceColor || !["inlineEditor", "mainLabelInput", "fsLabelInput", "sdLabel"].includes(fieldId)) return { text: spoken };
-        const asked = window.VoiceColor.parse(spoken);
-        if (!asked.color || !setBorderColorByVoice(itemId, asked.color)) return { text: spoken };
-        return { text: asked.text, message: "Border is now " + asked.color + "." };
+        if (!["inlineEditor", "mainLabelInput", "fsLabelInput", "sdLabel"].includes(fieldId)) return { text: spoken };
+        const { text, command } = window.VoiceCommands.parse(spoken);
+        const done = command ? colorByVoice(itemId, command) : null;
+        return done ? { text, message: done.message } : { text: spoken };
+      },
+      bestGuess: guesses => window.VoiceWords.best(guesses),
+      promptStart: (fieldId, value) => (["sdNotes", "notesModalInput", "gb10NotesEdit"].includes(fieldId) ? -1 : window.VoiceBox.promptStart(value)),
+      nextBox: (fieldId, itemId) => {
+        const box = fieldId === "inlineEditor" ? window.VoiceBox.next(items, itemId) : null;
+        if (box) openInlineEdit(box.id);
+        return !!box;
       },
       stopVoiceCommands: () => { if (listening) { stopListening({ cancel: true }); voiceStatus.hidden = true; } },
       // The user tapped away while the last words were still being recognised: add them to the label they were meant for.

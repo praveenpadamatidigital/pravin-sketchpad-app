@@ -16,6 +16,11 @@
  *   stopVoiceCommands()                  frees the microphone if the Voice button is using it
  *   takeCommand(elementId, key, spoken)  runs a spoken command in the phrase; returns { text, message }: words left to type
  *   onLateText(elementId, key, text)     words that arrive after the box has closed
+ *   bestGuess(guesses)                   picks one of the browser's guesses for a phrase and corrects known words
+ *   promptStart(elementId, value)        where a prompt to be replaced begins at the end of the text, or -1
+ *   nextBox(elementId, key)              opens the next box in the same text field; returns false when there is none
+ *
+ * Spoken commands inside a box: "new line", "delete that", "next box", "stop listening".
  */
 (function () {
   "use strict";
@@ -28,6 +33,15 @@
   // Turn the spoken words "new line" into a real line break. One-line boxes get a space instead.
   function applySpokenBreaks(text, multiline) {
     return String(text || "").trim().replace(/[ \t]*[,.]?[ \t]*\bnew line\b[ \t]*[,.]?[ \t]*/gi, multiline ? "\n" : " ");
+  }
+
+  // A phrase that is an editing command and nothing else: "delete", "next" or "stop". Otherwise null.
+  function editCommand(spoken) {
+    const t = String(spoken || "").trim().toLowerCase().replace(/[.,!?]+$/, "");
+    if (/^(?:delete|scratch|remove|erase) (?:that|this|it)$/.test(t)) return "delete";
+    if (/^(?:go to (?:the )?)?next (?:box|one)$/.test(t)) return "next";
+    if (/^stop (?:listening|typing|recording)$/.test(t)) return "stop";
+    return null;
   }
 
   // Add spoken words between the text before and after the cursor. Returns only the piece to insert.
@@ -122,10 +136,27 @@
     // Returns a message when the phrase held a command, such as a colour change.
     function addText(s, phrase) {
       const el = s.field;
+      const edit = keyOf(el) === s.key ? editCommand(phrase) : null;
+      if (edit) return runEdit(s, el, edit);
       const command = options.takeCommand(el.id, s.key, phrase);
       const spoken = command.text;
       typeText(s, el, spoken);
       return command.message;
+    }
+    function runEdit(s, el, edit) {
+      if (edit === "stop") { stopDictation(); return ""; }
+      if (edit === "next") {
+        if (!options.nextBox(el.id, s.key)) return "There is no next box.";
+        s.key = keyOf(el);
+        s.lastTyped = null;
+        return "Next box.";
+      }
+      // "Delete that" takes back the last phrase, unless the text was changed by hand since then.
+      if (!s.lastTyped || el.value !== s.lastTyped.after) return "Nothing to delete.";
+      el.value = s.lastTyped.before;
+      s.lastTyped = null;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      return "Deleted.";
     }
     function typeText(s, el, spoken) {
       const multiline = el.tagName === "TEXTAREA";
@@ -134,10 +165,16 @@
         if (late) options.onLateText(el.id, s.key, late);
         return;
       }
-      const from = el.selectionStart, to = el.selectionEnd;
+      const before = el.value, to = el.selectionEnd;
+      let from = el.selectionStart;
+      if (from === to && to === before.length) { // at the end of the text: speak over a prompt such as "(Write here)"
+        const prompt = options.promptStart(el.id, before);
+        if (prompt >= 0) from = prompt;
+      }
       const piece = pieceToInsert(el.value.slice(0, from), spoken, el.value.slice(to), multiline);
       if (!piece) return;
       el.setRangeText(piece, from, to, "end");
+      s.lastTyped = { before, after: el.value };
       el.dispatchEvent(new Event("input", { bubbles: true })); // the app saves and redraws as if it was typed
       place();
     }
@@ -167,7 +204,7 @@
         say("Listening\u2026 pause when you finish");
         options.whisper.start({
           isStopped: () => s.stopping,
-          onText: text => { s.done = addText(s, text); },
+          onText: text => { s.done = addText(s, options.bestGuess([text])); },
           onMessage: text => { if (session === s) say(text); },
           onEnd: problem => finish(s, problem || s.done)
         });
@@ -186,11 +223,12 @@
       r.lang = LANGUAGE;
       r.interimResults = true;
       r.continuous = false;
-      r.maxAlternatives = 1;
+      r.maxAlternatives = 5;
       r.onresult = ev => {
         const result = ev.results[ev.results.length - 1];
-        const text = String(result && result[0] && result[0].transcript || "").trim();
-        if (!result || !text) return;
+        if (!result) return;
+        const text = options.bestGuess(Array.from(result, guess => guess.transcript)).trim();
+        if (!text) return;
         if (!result.isFinal) { if (session === s) say(text + "\u2026"); return; }
         if (heard) return; // some phones send the final words twice
         heard = true;
@@ -246,7 +284,7 @@
     return { stop: stopDictation, isListening: () => !!session };
   }
 
-  const VoiceTyping = { start, applySpokenBreaks, pieceToInsert };
+  const VoiceTyping = { start, applySpokenBreaks, pieceToInsert, editCommand };
   if (typeof module !== "undefined") module.exports = VoiceTyping;
   else window.VoiceTyping = VoiceTyping;
 })();
