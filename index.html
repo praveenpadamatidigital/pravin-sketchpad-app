@@ -340,6 +340,10 @@
   .shapes-pop button svg { width: 34px; height: 24px; }
   .shapes-pop .shapes-title { grid-column: 1 / -1; font-size: 11px; font-weight: 700; color: var(--text-secondary); }
   .ctx-row.wrap { flex-wrap: wrap; }
+  /* Selected shape: violet microphone = commands. The blue microphone beside an open box types (js/voice-typing.js). */
+  #ctxVoiceBtn { background: #7c3aed; border-color: #a78bfa; color: #fff; }
+  #ctxVoiceBtn.listening, #ctxVoiceBtn.recording { background: #dc2626; border-color: #fff; }
+  #ctxVoiceMsg { flex: 1 1 160px; font-size: 12px; line-height: 1.35; color: var(--text-secondary); padding: 0 4px; }
   .ctx-row .ctx-label { font-size: 11px; font-weight: 700; color: var(--text-secondary); padding: 0 4px; }
   .ctx-btn.mini { min-width: 40px; min-height: 34px; padding: 4px 8px; font-size: 12px; }
   .inline-editor {
@@ -653,11 +657,16 @@
         <textarea id="ctxEditInput" rows="3" placeholder="Type label... (Enter for new line)" autocomplete="off" style="min-width:220px;min-height:64px;resize:vertical;font:500 13px/1.35 system-ui,-apple-system,sans-serif;padding:5px 8px;border-radius:6px;"></textarea>
         <button type="button" class="ctx-btn" id="ctxEditDone">Done</button>
       </div>
-      <div class="ctx-row" id="ctxActions">
+      <div class="ctx-row wrap" id="ctxVoiceRow">
+        <button type="button" class="ctx-btn" id="ctxVoiceBtn" title="Speak a command for the selected shape: a colour, &quot;write ...&quot;, or &quot;remind me ...&quot;">&#127908; Speak a command</button>
+        <span id="ctxVoiceMsg" role="status"></span>
+      </div>
+      <div class="ctx-row wrap" id="ctxActions">
         <button type="button" class="ctx-btn" id="ctxDetailBtn" title="Open focused Detail Window">&#128269; Detail</button>
         <button type="button" class="ctx-btn" id="ctxEditBtn">Edit</button>
         <button type="button" class="ctx-btn" id="ctxNotesBtn" title="Write multi-paragraph hover notes">Notes</button>
         <button type="button" class="ctx-btn" id="ctxColorBtn">Color</button>
+        <button type="button" class="ctx-btn" id="ctxRemindBtn" title="Set a Google Calendar reminder for this box">&#9200; Remind me</button>
         <button type="button" class="ctx-btn" id="ctxBackBtn" title="Send behind other shapes">Send Back</button>
         <button type="button" class="ctx-btn" id="ctxDupBtn">Duplicate</button>
         <button type="button" class="ctx-btn danger" id="ctxDelBtn">Delete</button>
@@ -794,6 +803,8 @@
 <script src="js/free-spot.js"></script>
 <script src="js/voice-words.js"></script>
 <script src="js/voice-box.js"></script>
+<script src="js/voice-basics.js"></script>
+<script src="js/reminder.js"></script>
 <script>
 
 /* ===== GB10: Cloud (GitHub) mode for always-on GitHub Pages hosting =====
@@ -1759,20 +1770,38 @@
     else if (asked.part === "background") setPart(it, "fillColor", FILL_COLORS[asked.name] ? asked.name : key === "ink" ? null : key);
     else setPart(it, asked.part === "text" ? "textColor" : "borderColor", key);
   }
+  /*
+   * WHICH SHAPE A VOICE COMMAND IS ABOUT (rules agreed with Pravin, 2026-12-22)
+   *   the cursor is in a box                      everything is typed, no commands
+   *   a box is named and it is the selected one   act on it
+   *   a box is named, another or none selected    the named box wins
+   *   no box named, one selected                  the selected shape
+   *   no box named, none selected                 ask which box; its name alone then completes the command
+   *   not a command, a box selected               show what was heard and offer to write it there
+   * The board has one selection at a time.
+   */
+  let waitingColor = null; // { asked, until }: a colour command that still needs a box
   // Runs a spoken colour command on the named box, or on the shape with this id. Returns { message } for the user, or null
   // when the words name a box that does not exist: then they were not a command.
   function colorByVoice(id, asked) {
     const it = asked.boxName ? window.VoiceBox.find(asked.boxName, items, id) : items.find(i => i.id === id);
     if (asked.boxName && !it) return null;
     if (!asked.color) return { message: "I do not have " + asked.name + ". Say green, blue, red, orange, black or white." };
-    if (!it) return { message: "Tap a box first, then say the colour." };
+    if (!it) {
+      waitingColor = { asked, until: Date.now() + 30000 };
+      return { message: 'Which box? Press Voice and say its name, for example "outcome 2".' };
+    }
+    waitingColor = null;
     if (!(inlineEdit && inlineEdit.id === it.id)) pushHistory(items); // while the label is open, commitInlineEdit() records the undo step
     applyColor(it, asked);
     colorPreviewId = it.id;
+    if (asked.boxName) selectedId = it.id; // show which box was meant
     saveLocal();
+    if (asked.boxName) syncUI();
     renderBoard();
+    const name = asked.boxName ? (it.label || "").split("\n")[0].slice(0, 24) + ": " : "";
     const part = asked.part[0].toUpperCase() + asked.part.slice(1);
-    return { message: part + " is now " + (asked.color === "default" ? "back to normal" : asked.name) + "." };
+    return { message: name + part + " is now " + (asked.color === "default" ? "back to normal" : asked.name) + "." };
   }
   // Voice: add text to a box, and colour its border when a colour was said too. One undo step.
   function writeInBox(it, text, colorAsked) {
@@ -4109,6 +4138,11 @@
     if (!show) return;
     ctxEditBtn.style.display = isEditable(sel) ? "" : "none";
     ctxEditBtn.textContent = "T Edit";
+    // The selection decides what voice does: a selected shape takes commands, an open box only takes text.
+    document.getElementById("ctxVoiceBtn").style.display = inlineEdit ? "none" : "";
+    const voiceMsg = document.getElementById("ctxVoiceMsg");
+    if (inlineEdit) voiceMsg.textContent = "Typing: your voice only adds text to this box.";
+    else if (!voiceMsg.dataset.busy) voiceMsg.textContent = 'Say "green border", "write ..." or "remind me ..."';
     const shapeRow = document.getElementById("ctxShapeRow");
     const lineRow = document.getElementById("ctxLineRow");
     shapeRow.style.display = sel.kind === "box" ? "flex" : "none";
@@ -5318,7 +5352,19 @@
   const voiceStatus = document.getElementById("voiceStatus");
   const docAnchor = document.getElementById("docLinkAnchor");
 
+  // Set while the "Speak a command" button of the selected shape is in use: { id } of that shape.
+  // Its messages are also shown beside that button, because the status text can be out of sight on a phone.
+  let selectionVoice = null;
+  let selectionMsgTimer = null;
+  function showBesideSelection(msg, listening, ms) {
+    const el = document.getElementById("ctxVoiceMsg");
+    clearTimeout(selectionMsgTimer);
+    el.textContent = msg;
+    el.dataset.busy = "1";
+    if (!listening) selectionMsgTimer = setTimeout(() => { delete el.dataset.busy; syncUI(); }, ms || 6000);
+  }
   function showStatus(msg, listening, ms) {
+    if (selectionVoice) showBesideSelection(msg, listening);
     if (!voiceStatus) return;
     clearTimeout(voiceToastTimer);
     voiceStatus.hidden = false;
@@ -5708,22 +5754,61 @@
     }
     return null;
   }
-  function parseVoiceCommand(transcript) {
-    const raw = String(transcript || "").trim();
-    const cleaned = raw.replace(/^(?:(?:hey|ok|okay|please|uh|um|erm)\s+)+/i, "").trim();
-    if (!cleaned) return { action: "empty" };
-    if (/^undo(?:\s+(?:that|last|action|step))?$/i.test(cleaned)) return { action: "undo" };
-    let m = cleaned.match(/^(?:add|create|new)\s+task\s+(.+)$/i);
-    if (m && m[1].trim()) return { action: "add_task", text: m[1].trim() };
-    m = cleaned.match(/^(?:add|create|new|quick)\s+(?:sticky\s+note|sticky|note)\s+(.+)$/i);
-    if (m && m[1].trim()) return { action: "add_note", text: m[1].trim() };
-    m = cleaned.match(/^(?:new|create|add)\s+page\s+(.+)$/i);
-    if (m && m[1].trim()) return { action: "new_page", title: m[1].trim() };
-    return { action: "navigate", query: cleaned };
+  // What each voice command does. The command list itself, with its key words and examples, is in js/voice-commands.js.
+  // command is what the entry returned, then is a second command at the end of the sentence. Each returns the message to show.
+  const VOICE_ACTIONS = {
+    undo: () => { doUndo(); return "Undo"; },
+    task: command => { addVoiceTask(command.text); return 'Added task: "' + command.text.slice(0, 44) + '"'; },
+    note: command => { addVoiceNote(command.text); return 'Added note: "' + command.text.slice(0, 44) + '"'; },
+    page: async command => {
+      const p = await createVoicePage(command.text).catch(() => null);
+      return p ? 'Created page "' + p.name + '"' : "Could not create page";
+    },
+    write: (command, then) => {
+      if (!command.box) return 'I could not find one box called "' + command.missing + '"';
+      writeInBox(command.box, command.text, then && then.type === "color" ? then : null);
+      if (then && then.type === "reminder") VOICE_ACTIONS.reminder(then);
+      return 'Written in "' + (command.box.label || "").split("\n")[0].slice(0, 30) + '"';
+    },
+    color: command => (colorByVoice(selectedId, command) || {}).message,
+    reminder: command => { openReminder(command, selectedId); return "Check the reminder, then open Google Calendar"; }
+  };
+  // "Remind me at 6 PM about outcome 2" takes the text of that box. Without a title, the reminder is about the selected box.
+  function openReminder(command, itemId) {
+    const named = command.about ? window.VoiceBox.find(command.title, items, itemId) : null;
+    const it = named || (command.title ? null : items.find(i => i.id === itemId));
+    const title = it && it.label ? window.Reminder.fromBox(it.label, null, new Date()).title : command.title;
+    window.ReminderCard.open({ title, start: command.start, hasTime: command.hasTime });
   }
-
+  // The Remind me button of a selected shape. On a daily plan page the day is the day of that plan.
+  document.getElementById("ctxRemindBtn").addEventListener("click", () => {
+    const it = items.find(i => i.id === selectedId);
+    if (!it) return;
+    const m = String(activePageId() || "").match(/^daily-plan-(\d{4})-(\d{2})-(\d{2})$/);
+    window.ReminderCard.open(window.Reminder.fromBox(it.label, m ? new Date(+m[1], m[2] - 1, +m[3]) : null, new Date()));
+  });
 
   // ---------- Shared Voice / Dictation Command Executor ----------
+  // Not a command, but a box is selected: never guess, show what was heard and let the user decide with one tap.
+  function offerToWrite(heard) {
+    const it = items.find(i => i.id === selectedId);
+    showStatus('I heard "' + heard.slice(0, 80) + '". That is not a command.', false, 8000);
+    showBesideSelection('I heard "' + heard.slice(0, 80) + '". That is not a command. ', false, 12000);
+    if (!it || (it.kind !== "box" && it.kind !== "sticky")) return;
+    const write = document.createElement("button");
+    write.type = "button";
+    write.id = "ctxWriteHeard";
+    write.className = "ctx-btn mini";
+    write.textContent = "Write it in this box";
+    write.addEventListener("click", () => {
+      if (!items.includes(it)) return;
+      writeInBox(it, heard, null);
+      showBesideSelection("Written.", false);
+    });
+    document.getElementById("ctxVoiceMsg").append(write);
+    syncUI(); // the menu is taller now: place it again
+  }
+
   async function executeVoiceTranscript(transcript, usedMode, engineLabel) {
     const clean = window.VoiceWords.fix(transcript).trim();
     if (!clean) { showStatus("No speech detected", false); return; }
@@ -5733,43 +5818,32 @@
       showStatus("\uD83D\uDCDD " + tag + 'Note: "' + clean.slice(0, 48) + '"', false, 3500);
       return;
     }
-    const { text: words, command: colorAsked } = window.VoiceCommands.parse(clean);
-    const done = colorAsked && !words ? colorByVoice(selectedId, colorAsked) : null;
-    if (done) { showStatus("\uD83C\uDFA4 " + tag + done.message, false, 5000); return; }
-    // "In outcome 1 write farmer registration completed", also with "... and change the color to green" at the end.
-    const fill = window.VoiceBox.parse(words || clean, items, selectedId);
-    if (fill) {
-      if (fill.box) writeInBox(fill.box, fill.text, colorAsked);
-      const name = fill.box ? (fill.box.label || "").split("\n")[0].slice(0, 30) : "";
-      showStatus("\uD83C\uDFA4 " + tag + (fill.box ? 'Written in "' + name + '"' : 'I could not find one box called "' + fill.missing + '"'), false, 5000);
+    const onSelection = usedMode === "selection" && !!selectionVoice;
+    if (onSelection) {
+      if (!itemExists(selectionVoice.id)) { showStatus("That shape is no longer on the board", false); return; }
+      selectedId = selectionVoice.id; // the shape the user spoke about, even if another was tapped meanwhile
+    }
+    if (waitingColor && Date.now() < waitingColor.until && window.VoiceBox.find(clean, items, selectedId)) { // the answer to "Which box?"
+      showStatus("\uD83C\uDFA4 " + tag + colorByVoice(null, { ...waitingColor.asked, boxName: clean }).message, false, 5000);
       return;
     }
-    const cmd = parseVoiceCommand(clean);
-    if (cmd.action === "empty") { showStatus("No command detected", false); return; }
-    if (cmd.action === "undo") {
-      doUndo();
-      showStatus("\uD83C\uDFA4 " + tag + "Undo", false, 2500);
+    const { text, command, then } = window.VoiceCommands.parse(clean, { items, selectedId, onSelection });
+    if (command) {
+      // Words left over: the Voice button types nothing, except as the title of a reminder ("call the bank, remind me at 5 PM").
+      if (text && command.type === "reminder" && !command.title) command.title = text;
+      const message = await VOICE_ACTIONS[command.type](command, then);
+      if (then && command.type !== "write") await VOICE_ACTIONS[then.type](then); // "write" handles both itself, as one undo step
+      if (message) { showStatus("\uD83C\uDFA4 " + tag + message, false, 5000); return; }
+    }
+    if (onSelection) { // never leave the page from here
+      offerToWrite(clean);
       return;
     }
-    if (cmd.action === "add_task") {
-      addVoiceTask(cmd.text);
-      showStatus("\uD83C\uDFA4 " + tag + 'Added task: "' + cmd.text.slice(0, 44) + '"', false, 3500);
-      return;
-    }
-    if (cmd.action === "add_note") {
-      addVoiceNote(cmd.text);
-      showStatus("\uD83C\uDFA4 " + tag + 'Added note: "' + cmd.text.slice(0, 44) + '"', false, 3500);
-      return;
-    }
-    if (cmd.action === "new_page") {
-      try {
-        const p = await createVoicePage(cmd.title);
-        showStatus(p ? ("\uD83C\uDFA4 " + tag + 'Created page "' + p.name + '"') : "Could not create page", false, 3500);
-      } catch (_) { showStatus("Could not create page", false); }
-      return;
-    }
+    // Not a command: look for a page with this name.
+    const query = clean.replace(/^(?:(?:hey|ok|okay|please|uh|um|erm)\s+)+/i, "").trim();
+    if (!query) { showStatus("No command detected", false); return; }
     try {
-      const res = await fetch("/api/active-page", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query: cmd.query || clean, source: "voice" }) });
+      const res = await fetch("/api/active-page", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query, source: "voice" }) });
       const data = await res.json();
       if (data && data.ok && data.pageId) {
         seenActiveSeq = data.activePageSeq;
@@ -5779,7 +5853,8 @@
         renderDropdowns();
         showStatus("\uD83C\uDFA4 " + tag + '"' + clean + '" \u2192 ' + (data.name || data.pageId), false, 4000);
       } else {
-        showStatus("\uD83C\uDFA4 " + tag + 'No page matched "' + clean + '"', false, 4000);
+        if (itemExists(selectedId)) offerToWrite(clean);
+        else showStatus("\uD83C\uDFA4 " + tag + 'No page matched "' + clean + '"', false, 4000);
       }
     } catch (_) { showStatus("Voice lookup failed (server offline?)", false); }
   }
@@ -5891,6 +5966,7 @@
 
   function clearVoiceButtons() {
     voiceBtn.classList.remove("listening", "recording");
+    document.getElementById("ctxVoiceBtn").classList.remove("listening", "recording");
     if (quickCaptureBtn) quickCaptureBtn.classList.remove("listening", "recording");
   }
 
@@ -6018,7 +6094,7 @@
       quickCaptureBtn.classList.add("recording");
       showStatus("\uD83D\uDD34 Recording note (Whisper)\u2026 tap again to stop", true, 0);
     } else {
-      voiceBtn.classList.add("recording");
+      (targetMode === "selection" ? document.getElementById("ctxVoiceBtn") : voiceBtn).classList.add("recording");
       showStatus("\uD83D\uDD34 Recording (Whisper)\u2026 tap again to stop", true, 0);
     }
   }
@@ -6030,7 +6106,8 @@
   }
 
   function toggleVoice(captureMode) {
-    const targetMode = captureMode === "quick_note" ? "quick_note" : "command";
+    const targetMode = captureMode === "quick_note" || captureMode === "selection" ? captureMode : "command";
+    if (targetMode !== "selection") selectionVoice = null;
     if (voiceTyping) voiceTyping.stop(); // only one feature can use the microphone at a time
     if (listening) {
       const wasSame = voiceMode === targetMode;
@@ -6093,8 +6170,9 @@
         quickCaptureBtn.classList.add("listening");
         showStatus("Quick Capture\u2026 speak your note", true, 0);
       } else {
-        voiceBtn.classList.add("listening");
-        showStatus("Listening (en-IN)\u2026 say a command or page name", true, 0);
+        const forSelection = voiceMode === "selection";
+        (forSelection ? document.getElementById("ctxVoiceBtn") : voiceBtn).classList.add("listening");
+        showStatus(forSelection ? "Listening\u2026 say a command for this box" : "Listening (en-IN)\u2026 say a command or page name", true, 0);
       }
     } catch (_) { showStatus("Could not start voice", false); }
   }
@@ -6119,12 +6197,11 @@
         start: typing => startWhisperRecording("typing", typing),
         stop: cancel => { if (wRec && voiceMode === "typing") stopListening({ cancel }); }
       },
-      // "Change the border color to green" colours the box being edited. Notes boxes have no colours, so there it is typed.
+      // While a box is open, everything spoken is text. Commands are for a selected shape ("Speak a command") or the Voice button.
       takeCommand: (fieldId, itemId, spoken) => {
-        if (!["inlineEditor", "mainLabelInput", "fsLabelInput", "sdLabel"].includes(fieldId)) return { text: spoken };
-        const { text, command } = window.VoiceCommands.parse(spoken);
-        const done = command ? colorByVoice(itemId, command) : null;
-        return done ? { text, message: done.message } : { text: spoken };
+        const { command } = window.VoiceCommands.parse(spoken, { items, selectedId: itemId });
+        const isCommand = !!command && !(command.boxName && !window.VoiceBox.find(command.boxName, items, itemId));
+        return { text: spoken, message: isCommand ? 'Typed as text. For a command, close the box and tap "Speak a command".' : "" };
       },
       bestGuess: guesses => window.VoiceWords.best(guesses),
       promptStart: (fieldId, value) => (["sdNotes", "notesModalInput", "gb10NotesEdit"].includes(fieldId) ? -1 : window.VoiceBox.promptStart(value)),
@@ -6180,6 +6257,11 @@
     });
   }
 
+  document.getElementById("ctxVoiceBtn").addEventListener("click", () => {
+    if (!itemExists(selectedId)) return;
+    if (!listening) selectionVoice = { id: selectedId };
+    toggleVoice("selection");
+  });
   voiceBtn.addEventListener("click", () => { voiceBtn.blur(); toggleVoice("command"); });
   if (quickCaptureBtn) quickCaptureBtn.addEventListener("click", () => { quickCaptureBtn.blur(); toggleVoice("quick_note"); });
   window.addEventListener("keydown", (e) => {
@@ -6210,7 +6292,7 @@
   });
 
   window.__sketchpadUpgrades = {
-    parseVoiceCommand,
+    parseVoiceCommand: text => window.VoiceCommands.parse(text, { items, selectedId }),
     computeRelatedPages,
     addVoiceTask,
     addVoiceNote,
@@ -6303,5 +6385,6 @@
 
 })();
 </script>
+<script src="js/reminder-card.js"></script>
 </body>
 </html>

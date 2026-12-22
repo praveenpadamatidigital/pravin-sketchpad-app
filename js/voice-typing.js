@@ -201,7 +201,7 @@
       options.stopVoiceCommands();
       showButton();
       if (s.usesWhisper) {
-        say("Listening\u2026 pause when you finish");
+        say("Typing\u2026 pause when you finish");
         options.whisper.start({
           isStopped: () => s.stopping,
           onText: text => { s.done = addText(s, options.bestGuess([text])); },
@@ -212,7 +212,7 @@
       }
       if (!window.isSecureContext) return finish(s, "The microphone needs the https link. Use the cloud link on your phone.");
       if (!SpeechRecognition) return finish(s, "This browser cannot turn speech into text. Use Chrome or Edge.");
-      say("Listening\u2026 tap the red button to stop");
+      say("Typing what you say\u2026 tap the red button to stop");
       listenOnce(s);
     }
     // One recognition covers one phrase. A new one starts after each phrase, until the user stops or stays quiet.
@@ -233,7 +233,7 @@
         if (heard) return; // some phones send the final words twice
         heard = true;
         const done = addText(s, text);
-        if (session === s && !s.stopping) say((done ? done + " " : "") + "Listening\u2026 tap the red button to stop");
+        if (session === s && !s.stopping) say(done || "Typing what you say\u2026 tap the red button to stop");
       };
       r.onerror = ev => {
         const code = ev && ev.error;

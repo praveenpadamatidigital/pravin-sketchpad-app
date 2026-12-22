@@ -101,6 +101,18 @@
     return kept ? kept + "\n" + added : added;
   }
 
+  // The entry for js/voice-commands.js (loaded first). Its header explains the fields.
+  const entry = {
+    type: "write",
+    does: "Write in a box without opening it",
+    examples: ["In outcome 1 write farmer registration completed", "Write call the bank in the first box", "Add interview practice to wins today"],
+    inBox: false,
+    read(words, phrase, context) {
+      const found = parse(phrase, context.items, context.selectedId);
+      return found ? { type: "write", ...found } : null;
+    }
+  };
+
   // The box after this one in reading order, or null at the end.
   function next(items, id) {
     const ordered = readingOrder(items);
@@ -108,7 +120,7 @@
     return i >= 0 ? ordered[i + 1] || null : null;
   }
 
-  const VoiceBox = { parse, find, addTo, promptStart, next };
+  const VoiceBox = { entry, parse, find, addTo, promptStart, next };
   if (typeof module !== "undefined") module.exports = VoiceBox;
-  else window.VoiceBox = VoiceBox;
+  else { window.VoiceBox = VoiceBox; window.VoiceCommands.add(entry); }
 })();

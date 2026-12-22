@@ -5,8 +5,8 @@
  *   "change the text border color to green"   border
  *   "make the box green", "green background"  background
  *   "change the text color to red"            text
- *   "change the color of outcome 2 to blue"   a box by its name (the app looks the name up)
- * It is a reader for js/voice-commands.js, which must be loaded first. It only reads text. The app decides which shape gets the colour. No AI tokens are used.
+ *   "make outcome 2 blue", "change the border of outcome 2 to blue"   a box by its name (the app looks the name up)
+ * It is an entry for js/voice-commands.js, which must be loaded first. It only reads text. The app decides which shape gets the colour. No AI tokens are used.
  *
  * How it works: a phrase is a colour request when it ends in a colour and every other word is one that people use
  * when they ask for a colour (the lists below). One word outside the lists, and it is a normal sentence that gets typed.
@@ -21,7 +21,7 @@
   };
   const OTHER_COLORS = ["purple", "violet", "pink", "brown", "grey", "gray", "cyan", "teal", "gold", "silver", "maroon", "navy", "indigo"];
   const set = text => new Set(text.split(" "));
-  const VERBS = set("change turn set make give paint color colour fill put mark keep update switch");
+  const VERBS = set("change turn set make give paint color colour fill put mark update switch");
   const BORDER = set("border borders outline outlines edge edges frame boundary");
   const BACKGROUND = set("background backgrounds fill filling inside");
   const COLOR_WORD = set("color colour colors colours");
@@ -39,9 +39,13 @@
    *   boxName   the name of another box, when one was said; the app must check that such a box exists
    *   onlyAlone true for short or named requests, which count only when nothing else was said before them
    */
-  function read(spokenWords) {
+  function read(spokenWords, phrase, context) {
     const words = spokenWords.join(" ").replace(/\bback ground\b/g, "background").split(" ");
     while (words.length && /^(?:please|now|color|colour|only)$/.test(words[words.length - 1])) words.pop();
+    // With a shape selected, the colour alone is enough: "green" colours its border.
+    if (context && context.onSelection && words.length === 1 && COLORS[words[0]]) {
+      return { type: "color", color: COLORS[words[0]], name: words[0], part: "border", boxName: "", onlyAlone: true };
+    }
     if (words.length < 2 || words.length > 16) return null;
     let name = words.pop();
     // "green border" and "green background color": the colour comes first
@@ -59,12 +63,15 @@
     const rest = unknown.filter(w => !(from >= 0 && COLORS[w] && words.indexOf(w) === from + 1));
     let boxName = "";
     if (rest.length) { // perhaps the name of a box
-      if (!hasVerb || (!namesPart && words[words.length - 1] !== "to")) return null;
+      if (!hasVerb || rest.some(w => /^(?:not|don.?t|never|no)$/.test(w))) return null;
       const action = words.findIndex(w => VERBS.has(w));
       const first = words.indexOf(rest[0]);
-      if (first < action || rest.some(w => /^(?:not|don.?t|never|no)$/.test(w))) return null;
+      const namedFirst = /^(?:in|on|for)$/.test(words[0]); // "in outcome 2, make the border green"
+      if (first < action && !namedFirst) return null;
       const last = words.lastIndexOf(rest[rest.length - 1]);
-      boxName = words.slice(first, last + 1).join(" ");
+      const nameWords = words.slice(first, last + 1);
+      if (nameWords.length > 5 || nameWords.some(w => w === "and" || VERBS.has(w))) return null; // a sentence, not a name
+      boxName = nameWords.join(" ");
     } else if (!namesPart && !(hasVerb && (has(BOX) || has(TEXT) || has(POINTING) || words[words.length - 1] === "to"))) return null;
     return {
       type: "color", color: COLORS[name] || null, name,
@@ -83,7 +90,14 @@
     return "border"; // "change the color to green"
   }
 
-  const reader = { startsWith: ["change", "turn", "set", "make", "give", "paint"], read };
-  if (typeof module !== "undefined") module.exports = reader;
-  else window.VoiceCommands.add(reader);
+  const entry = {
+    type: "color",
+    does: "Colour the border, background or text of a box",
+    examples: ["Change the border color to green", "Make the box blue", "Change the text color to red", "Change the border of outcome 2 to green", "Make outcome 2 green"],
+    inBox: true,
+    endsWith: ["change", "turn", "set", "make", "give", "paint"],
+    read
+  };
+  if (typeof module !== "undefined") module.exports = entry;
+  else window.VoiceCommands.add(entry);
 })();
