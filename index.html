@@ -813,7 +813,8 @@
     { folder: "Daily Planning", dir: "daily-planning" },
     { folder: "GenAI", dir: "genai" }, { folder: "System Design", dir: "system-design" },
     { folder: "Design Patterns", dir: "design-patterns" }, { folder: "Cloud AWS", dir: "cloud-aws" },
-    { folder: "Cloud Azure", dir: "cloud-azure" }, { folder: "Cloud Solution Architect", dir: "cloud-solution-architect" }
+    { folder: "Cloud Azure", dir: "cloud-azure" }, { folder: "Cloud Solution Architect", dir: "cloud-solution-architect" },
+    { folder: "Udemy React", dir: "udemy-react" }
   ];
   var DOMAIN_DIRS = DOMAINS.map(function (d) { return d.dir; });
   var FOLDER_ORDER = DOMAINS.map(function (d) { return d.folder; }).concat(["General"]);
@@ -1111,6 +1112,7 @@
     { folder: "Cloud Azure", phrases: ["cloud azure", "azure"] },
     { folder: "GenAI", phrases: ["gen ai", "genai", "gen-ai", "generative ai"] },
     { folder: "Daily Planning", phrases: ["daily planning", "daily plan", "daily plans", "todays plan", "today plan"] },
+    { folder: "Udemy React", phrases: ["udemy react", "udemy"] },
     { folder: "General", phrases: ["general"] }
   ];
   function normSpeech(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9+\s-]/g, " ").replace(/-/g, " ").replace(/\b(one|two|three|four|five|six|seven|eight|nine)\b/g, function (m) { return SPOKEN_DIGITS[m] || m; }).replace(/\s+/g, " ").trim(); }
