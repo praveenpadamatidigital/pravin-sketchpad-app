@@ -27,9 +27,10 @@
   const COLOR_WORD = set("color colour colors colours");
   const BOX = set("box boxes shape block card note sticky");
   const TEXT = set("text texts font letters words writing");
-  const POINTING = set("it this that its");
+  const POINTING = set("it this that its selected");
   const SMALL = set("please can could would you i want need we us let me to the a an my of for in into as with be now also just from current selected whole entire around here around's light dark one");
   const isKnown = w => [VERBS, BORDER, BACKGROUND, COLOR_WORD, BOX, TEXT, POINTING, SMALL].some(s => s.has(w));
+  const boxFinder = () => (typeof module !== "undefined" ? require("./voice-box.js") : window.VoiceBox);
   /*
    * Reads a phrase that should be a colour request and nothing else. Returns null, or:
    *   type      "color"
@@ -40,13 +41,18 @@
    *   onlyAlone true for short or named requests, which count only when nothing else was said before them
    */
   function read(spokenWords, phrase, context) {
-    const words = spokenWords.join(" ").replace(/\bback ground\b/g, "background").split(" ");
+    const words = spokenWords.join(" ").replace(/\bback ground\b/g, "background").replace(/\btextbox(es)?\b/g, "text box").split(" ");
     while (words.length && /^(?:please|now|color|colour|only)$/.test(words[words.length - 1])) words.pop();
     // With a shape selected, the colour alone is enough: "green" colours its border.
     if (context && context.onSelection && words.length === 1 && COLORS[words[0]]) {
       return { type: "color", color: COLORS[words[0]], name: words[0], part: "border", boxName: "", onlyAlone: true };
     }
     if (words.length < 2 || words.length > 16) return null;
+    // "red border 1.1": put the number in front, "1.1 red border"
+    const isNumberWord = w => /^(?:\d+|point|one|two|three|four|five|six|seven|eight|nine|ten)$/.test(w);
+    let end = words.length;
+    while (end > 0 && isNumberWord(words[end - 1])) end--;
+    if (end > 0 && end < words.length && (COLORS[words[end - 1]] || BORDER.has(words[end - 1]) || BACKGROUND.has(words[end - 1]))) words.unshift(...words.splice(end));
     let name = words.pop();
     // "green border" and "green background color": the colour comes first
     if (!COLORS[name] && !OTHER_COLORS.includes(name)) {
@@ -58,15 +64,18 @@
     }
     const has = list => words.some(w => list.has(w));
     const hasVerb = has(VERBS), part = partOf(words), namesPart = has(COLOR_WORD) || has(BORDER) || has(BACKGROUND);
-    const unknown = words.filter(w => !isKnown(w));
+    // "one" is the number of a box, except in "this one" or "the selected one".
+    const isNumberOne = i => words[i] === "one" && !/^(?:this|that|the|selected|current)$/.test(words[i - 1] || "");
+    const unknown = words.filter((w, i) => !isKnown(w) || isNumberOne(i));
     const from = words.lastIndexOf("from"); // "from white to green"
     const rest = unknown.filter(w => !(from >= 0 && COLORS[w] && words.indexOf(w) === from + 1));
     let boxName = "";
     if (rest.length) { // perhaps the name of a box
-      if (!hasVerb || rest.some(w => /^(?:not|don.?t|never|no)$/.test(w))) return null;
+      // Without "make" or "change" ("1.1 border red") it is a command only when a shape on the board has that number or name.
+      const known = () => !!(context && context.items && boxFinder().find(rest.join(" "), context.items));
+      if ((!hasVerb && !known()) || rest.some(w => /^(?:not|don.?t|never|no)$/.test(w))) return null;
       const action = words.findIndex(w => VERBS.has(w));
-      let first = words.indexOf(rest[0]);
-      if (words[first - 1] === "one") first--; // "one point two": here "one" is part of a number
+      const first = words.indexOf(rest[0]);
       const namedFirst = /^(?:in|on|for)$/.test(words[0]); // "in outcome 2, make the border green"
       if (first < action && !namedFirst) return null;
       const last = words.lastIndexOf(rest[rest.length - 1]);
@@ -96,6 +105,7 @@
     does: "Colour the border, background or text of a box",
     examples: ["Change the border color to green", "Make the box blue", "Change the text color to red", "Change the border of outcome 2 to green", "Make outcome 2 green"],
     inBox: true,
+    quick: true,
     endsWith: ["change", "turn", "set", "make", "give", "paint"],
     read
   };

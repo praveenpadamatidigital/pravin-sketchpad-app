@@ -13,6 +13,7 @@
  * options:
  *   fields     { elementId: () => key }  key names what is being edited (for example a shape id), or null when the box is closed
  *   whisper    { isOn(), start(typing), stop(cancel) }
+ *   ownDictationApp()  true when the user dictates with an app of their own: then no microphone is opened here
  *   stopVoiceCommands()                  frees the microphone if the Voice button is using it
  *   takeCommand(elementId, key, spoken)  runs a spoken command in the phrase; returns { text, message }: words left to type
  *   onLateText(elementId, key, text)     words that arrive after the box has closed
@@ -197,6 +198,7 @@
     }
     function startDictation() {
       if (!field || session) return;
+      if (options.ownDictationApp && options.ownDictationApp()) { say("Dictate mode: speak with Wispr Flow or your keyboard's microphone. The cursor is ready.", 6000); return; }
       const s = session = { field, key: keyOf(field), recognition: null, usesWhisper: options.whisper.isOn(), stopping: false };
       options.stopVoiceCommands();
       showButton();

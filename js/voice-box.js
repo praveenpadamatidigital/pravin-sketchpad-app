@@ -120,6 +120,11 @@
     return groups.length === 1 ? at(ordered.filter(b => isInside(b, groups[0])), position) : null;
   }
 
+  // Speech recognition often hears "write" as "right", and adds commas or question marks at a pause.
+  const WRITE = "write|type|right|rite", SOUNDS_LIKE_WRITE = /^ri(?:ght|te)$/i, GAP = "[\\s,:;.?!]+";
+  const DIGIT = "(?:\\d+|" + Object.keys(NUMBERS).join("|") + ")";
+  const SPOKEN_NUMBER = "(?:(?:the|box|number)\\s+)*" + DIGIT + "(?:\\s*(?:\\.|point|dot)\\s*" + DIGIT + ")*";
+
   // Returns { box, text } for a sentence that fills a box, { missing: name } when the box was not found, or null for any other sentence.
   function parse(spoken, items, selectedId) {
     const found = parseFill(spoken, items, selectedId);
@@ -128,12 +133,25 @@
   function parseFill(spoken, items, selectedId) {
     const phrase = String(spoken || "").trim().replace(/^please\s+/i, "").replace(/[.!?]+$/, "");
     if (/^(?:add|create|new|quick)\s+(?:task|sticky|note|page)\b/i.test(phrase)) return null; // older commands keep their meaning
-    let m = phrase.match(/^(?:in|into|inside|under|to)\s+(.+?)[\s,:]+(?:write|add|type|enter|put|say)[\s,:]+(.+)$/is);
+    let m = phrase.match(new RegExp("^(?:in|into|inside|under|to)\\s+(.+?)" + GAP + "(" + WRITE + "|add|enter|put|say)" + GAP + "(.+)$", "is"));
     if (m) {
       const box = find(m[1], items, selectedId);
-      return box ? { box, text: m[2].trim() } : { missing: m[1].trim() };
+      if (box) return { box, text: m[3].trim() };
+      return SOUNDS_LIKE_WRITE.test(m[2]) ? null : { missing: m[1].trim() };
     }
-    m = phrase.match(/^(write|add|type|enter|put)[\s,:]+(.+)$/is);
+    // Without "in": "1.1 write call the bank", "outcome 2 write call the bank"
+    m = phrase.match(new RegExp("^(.+?)" + GAP + "(?:" + WRITE + ")" + GAP + "(.+)$", "is"));
+    if (m && m[1].split(/\s+/).length <= 6) {
+      const box = find(m[1], items, selectedId);
+      if (box) return { box, text: m[2].trim() };
+    }
+    // The box straight after the verb: "write in 1.1 call the bank"
+    m = phrase.match(new RegExp("^(?:" + WRITE + "|add|enter|put)" + GAP + "(?:in|into|to)\\s+(" + SPOKEN_NUMBER + ")" + GAP + "(.+)$", "is"));
+    if (m) {
+      const box = find(m[1], items, selectedId);
+      if (box) return { box, text: m[2].trim() };
+    }
+    m = phrase.match(new RegExp("^(" + WRITE + "|add|enter|put)" + GAP + "(.+)$", "is"));
     if (!m) return null;
     // "write X in Y": Y may follow any "in" or "to", so try the last one first.
     const verb = m[1].toLowerCase(), rest = m[2];
@@ -142,6 +160,7 @@
       const box = find(rest.slice(j.index + j[0].length), items, selectedId);
       if (box) return { box, text: rest.slice(0, j.index).trim() };
     }
+    if (SOUNDS_LIKE_WRITE.test(verb)) return null; // "right" alone means "write" only when a box is named
     const selected = items.find(i => i.id === selectedId && canHoldText(i));
     if (selected && verb !== "add") return { box: selected, text: rest.trim() }; // "write X" fills the selected box
     const named = rest.match(/\s(?:in|into|inside|under|to)\s+((?:the\s+)?[^,]*\bbox|outcome\s+\S+)$/i);
@@ -166,7 +185,7 @@
   const entry = {
     type: "write",
     does: "Write in a box without opening it",
-    examples: ["In outcome 1 write farmer registration completed", "Write call the bank in the first box", "Add interview practice to wins today", "In box 1 write call the office"],
+    examples: ["In outcome 1 write farmer registration completed", "Write call the bank in the first box", "Add interview practice to wins today", "In 1.1 write call the office"],
     inBox: false,
     read(words, phrase, context) {
       const found = parse(phrase, context.items, context.selectedId);
@@ -181,7 +200,7 @@
     return i >= 0 ? ordered[i + 1] || null : null;
   }
 
-  const VoiceBox = { entry, parse, find, numbering, addTo, promptStart, next };
+  const VoiceBox = { entry, parse, find, numbering, spokenNumber, addTo, promptStart, next };
   if (typeof module !== "undefined") module.exports = VoiceBox;
   else { window.VoiceBox = VoiceBox; window.VoiceCommands.add(entry); }
 })();

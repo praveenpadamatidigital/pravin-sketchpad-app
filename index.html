@@ -341,9 +341,16 @@
   .shapes-pop .shapes-title { grid-column: 1 / -1; font-size: 11px; font-weight: 700; color: var(--text-secondary); }
   .ctx-row.wrap { flex-wrap: wrap; }
   /* Selected shape: violet microphone = commands. The blue microphone beside an open box types (js/voice-typing.js). */
-  #ctxVoiceBtn { background: #7c3aed; border-color: #a78bfa; color: #fff; }
-  #ctxVoiceBtn.listening, #ctxVoiceBtn.recording { background: #dc2626; border-color: #fff; }
-  #ctxVoiceMsg { flex: 1 1 160px; font-size: 12px; line-height: 1.35; color: var(--text-secondary); padding: 0 4px; }
+  /* The one microphone for commands: always on screen, beside the quick tools button (js: #micDock). */
+  .mic-dock { position: fixed; z-index: 9999; right: calc(84px + env(safe-area-inset-right, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }
+  .mic-dock > * { pointer-events: auto; }
+  #voicePageBtn { width: 60px; height: 60px; border-radius: 50%; border: 2px solid #fff; background: #7c3aed; color: #fff; font-size: 26px; line-height: 1; padding: 0; cursor: pointer; box-shadow: 0 4px 16px rgba(0,0,0,.45); touch-action: manipulation; }
+  #voicePageBtn.listening, #voicePageBtn.recording { background: #dc2626; box-shadow: 0 0 0 8px rgba(220,38,38,.3); }
+  .mic-dock.typing #voicePageBtn { visibility: hidden; } /* an open box has its own microphone, which only types */
+  #voiceStatus { max-width: min(340px, calc(100vw - 104px)); box-sizing: border-box; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--bg-card); color: var(--text-primary); font: 500 14px/1.4 system-ui, sans-serif; box-shadow: 0 4px 16px rgba(0,0,0,.4); }
+  #voiceStatus[hidden] { display: none; }
+  #voiceStatus.listening { border-color: #ef4444; }
+  body:has(.board-wrap.fullscreen.label-open) .mic-dock { bottom: calc(80px + env(safe-area-inset-bottom, 0px)); }
   .ctx-row .ctx-label { font-size: 11px; font-weight: 700; color: var(--text-secondary); padding: 0 4px; }
   .ctx-btn.mini { min-width: 40px; min-height: 34px; padding: 4px 8px; font-size: 12px; }
   .inline-editor {
@@ -495,6 +502,7 @@
   .pg-qcap.listening { background: var(--accent, #2563eb); color: #fff; border-color: var(--accent, #2563eb); }
   /* --- Local Whisper + Wispr Flow Dictation Bar CSS --- */
   .pg-engine { font-size: 11.5px; font-weight: 600; padding: 4px 8px; border-radius: 999px; border: 1px solid var(--border-default); background: var(--bg-card); color: var(--text-secondary); cursor: pointer; white-space: nowrap; }
+  .voice-time { opacity: 0.75; font-variant-numeric: tabular-nums; }
   .pg-engine.whisper-on { border-color: #16a34a; color: #16a34a; background: rgba(22, 163, 74, 0.10); }
   .pg-voice.recording, .pg-qcap.recording { background: #dc2626 !important; color: #fff !important; border-color: #dc2626 !important; animation: pgRecPulse 1.1s infinite; }
   @keyframes pgRecPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.72; } }
@@ -657,10 +665,6 @@
         <textarea id="ctxEditInput" rows="3" placeholder="Type label... (Enter for new line)" autocomplete="off" style="min-width:220px;min-height:64px;resize:vertical;font:500 13px/1.35 system-ui,-apple-system,sans-serif;padding:5px 8px;border-radius:6px;"></textarea>
         <button type="button" class="ctx-btn" id="ctxEditDone">Done</button>
       </div>
-      <div class="ctx-row wrap" id="ctxVoiceRow">
-        <button type="button" class="ctx-btn" id="ctxVoiceBtn" title="Speak a command for the selected shape: a colour, &quot;write ...&quot;, or &quot;remind me ...&quot;">&#127908; Speak a command</button>
-        <span id="ctxVoiceMsg" role="status"></span>
-      </div>
       <div class="ctx-row wrap" id="ctxActions">
         <button type="button" class="ctx-btn" id="ctxDetailBtn" title="Open focused Detail Window">&#128269; Detail</button>
         <button type="button" class="ctx-btn" id="ctxEditBtn">Edit</button>
@@ -798,11 +802,16 @@
 </div>
 <script src="js/folder-discovery.js"></script>
 <script src="js/voice-typing.js"></script>
+<script src="js/ask-card.js"></script>
 <script src="js/voice-commands.js"></script>
 <script src="js/voice-color.js"></script>
 <script src="js/free-spot.js"></script>
+<script src="js/voice-shapes.js"></script>
 <script src="js/voice-words.js"></script>
+<script src="js/voice-heard.js"></script>
 <script src="js/voice-box.js"></script>
+<script src="js/shape-actions.js"></script>
+<script src="js/voice-board.js"></script>
 <script src="js/voice-basics.js"></script>
 <script src="js/reminder.js"></script>
 <script>
@@ -1383,15 +1392,19 @@
       var fp = rel || ("pages/" + id + ".json");
       var dl = fp.replace(/\.json$/i, ".md");
       await ghPutFile(fp, JSON.stringify({ pageId: id, pageName: name, updatedAt: new Date().toISOString(), source: "init", clientId: null, itemCount: 0, items: [], docLink: dl }, null, 2), "Sketchpad: create " + fp);
-      var mdF = await ghGetFile(dl, true);
-      if (!mdF.exists) await ghPutFile(dl, mdTemplate(name), "Sketchpad: notes for " + name);
-      var entries = (await rawIndexPages()).slice();
-      var reg = { id: id, name: name };
+      var reg = { id: id, name: name, folder: folder };
       if (rel) reg.file = rel;
-      reg.folder = folder;
-      entries.push(reg);
-      await writeIndexEntries(entries);
-      return jsonResponse({ ok: true, page: { id: id, name: name, folder: folder, file: rel || undefined, docLink: dl }, jsonPath: fp, mdPath: dl, pages: (await pagesListPayload()).pages });
+      // The page itself is saved now. Each further GitHub call takes about a second, so the notes file and the page index
+      // follow in the background, one after the other. A page in a folder is found there even without the index.
+      var addToIndex = async function () { await writeIndexEntries((await rawIndexPages()).concat([reg])); };
+      var addNotes = async function () { if (!(await ghGetFile(dl, true)).exists) await ghPutFile(dl, mdTemplate(name), "Sketchpad: notes for " + name); };
+      if (!rel) await addToIndex(); // a page outside the folders is only known through the index
+      var known = catalog.concat([reg]);
+      catalogCache = { pages: known, at: Date.now() };
+      lastCatalog = known;
+      (rel ? addToIndex() : Promise.resolve()).catch(function () {}).then(addNotes).catch(function () {});
+      return jsonResponse({ ok: true, page: { id: id, name: name, folder: folder, file: rel || undefined, docLink: dl }, jsonPath: fp, mdPath: dl,
+        pages: known.map(function (e) { return { id: e.id, name: e.name, folder: e.folder, file: e.file, docLink: (e.file || "pages/" + e.id + ".json").replace(/\.json$/i, ".md") }; }) });
     }
     if (pathname === "/api/pages/delete" && method === "POST") {
       var db = parseJson(await bodyOf(input, init)) || {};
@@ -1794,6 +1807,25 @@
     numbersHideAt = Math.max(numbersHideAt, Date.now() + ms);
     numbersTimer = setTimeout(() => { numbersShown = false; numbersHideAt = 0; renderBoard(); }, numbersHideAt - Date.now());
   }
+  // Shows which shape a voice command changed: a bright ring with its number, for a moment.
+  let flash = null, flashTimer = null; // { id }
+  function flashShape(id) {
+    clearTimeout(flashTimer);
+    flash = id ? { id } : null;
+    if (flash) flashTimer = setTimeout(() => { flash = null; renderBoard(); }, 1800);
+    renderBoard();
+  }
+  function drawFlash(c) {
+    const it = items.find(i => i.id === flash.id);
+    if (!it) return;
+    const r = itemBounds(it), gap = 7 / zoom;
+    c.save();
+    c.strokeStyle = "#FACC15";
+    c.lineWidth = 4 / zoom;
+    c.strokeRect(r.x1 - gap, r.y1 - gap, r.x2 - r.x1 + 2 * gap, r.y2 - r.y1 + 2 * gap);
+    c.restore();
+  }
+  const numberOf = it => (window.VoiceBox.numbering(items).find(n => n.item === it) || {}).number || "";
   function drawNumbers(c) {
     // The badges keep their size on the screen, a little smaller on a zoomed-out board so they cover less text.
     const size = Math.min(1, Math.max(0.78, zoom / 0.7)) / zoom;
@@ -1816,20 +1848,21 @@
     }
     c.restore();
   }
-  let waitingColor = null; // { asked, until }: a colour command that still needs a box
+  // A command that still needs a box: { resume(name), until }. The next words can be just the number or name.
+  let waitingCommand = null;
+  function askWhichBox(resume) {
+    waitingCommand = { resume, until: Date.now() + 30000 };
+    showNumbers(); // so the user can answer with a number
+    hideNumbersAfter(30000);
+    return 'Which box? Tap the microphone and say its number or name, for example "2.1".';
+  }
   // Runs a spoken colour command on the named box, or on the shape with this id. Returns { message } for the user, or null
   // when the words name a box that does not exist: then they were not a command.
   function colorByVoice(id, asked) {
     const it = asked.boxName ? window.VoiceBox.find(asked.boxName, items, id) : items.find(i => i.id === id);
     if (asked.boxName && !it) return null;
     if (!asked.color) return { message: "I do not have " + asked.name + ". Say green, blue, red, orange, black or white." };
-    if (!it) {
-      waitingColor = { asked, until: Date.now() + 30000 };
-      showNumbers(); // so the user can answer with a number
-      hideNumbersAfter(30000);
-      return { message: 'Which box? Press Voice and say its number or name, for example "2.1".' };
-    }
-    waitingColor = null;
+    if (!it) return { message: askWhichBox(name => colorByVoice(null, { ...asked, boxName: name }).message) };
     if (!(inlineEdit && inlineEdit.id === it.id)) pushHistory(items); // while the label is open, commitInlineEdit() records the undo step
     applyColor(it, asked);
     colorPreviewId = it.id;
@@ -1837,7 +1870,8 @@
     saveLocal();
     if (asked.boxName) syncUI();
     renderBoard();
-    const name = asked.boxName ? (it.label || "").split("\n")[0].slice(0, 24) + ": " : "";
+    const number = numberOf(it);
+    const name = asked.boxName ? (number ? "Box " + number + ", " : "") + (it.label || "").split("\n")[0].slice(0, 24) + ": " : "";
     const part = asked.part[0].toUpperCase() + asked.part.slice(1);
     return { message: name + part + " is now " + (asked.color === "default" ? "back to normal" : asked.name) + "." };
   }
@@ -1882,9 +1916,9 @@
       btn.addEventListener("click", () => {
         if (idx !== activePageIndex) switchPage(idx);
       });
-      btn.addEventListener("dblclick", e => {
+      btn.addEventListener("dblclick", async e => {
         e.stopPropagation();
-        const next = prompt("Rename page:", pg.name || ("Page " + (idx + 1)));
+        const next = await AskCard.text({ title: "Rename page", label: "Name", value: pg.name || ("Page " + (idx + 1)), ok: "Rename" });
         if (next && next.trim()) {
           pg.name = next.trim().slice(0, 32);
           saveLocal(true);
@@ -1962,11 +1996,11 @@
     if (typeof syncPageDirect === "function") syncPageDirect(newId, []);
     switchPage(pages.length - 1);
   }
-  function deletePage(idx) {
+  async function deletePage(idx) {
     if (pages.length <= 1) return;
     syncActivePageSlot();
     const pg = pages[idx];
-    if (!confirm(`Delete "${pg.name}"?`)) return;
+    if (!await AskCard.confirm({ title: `Delete "${pg.name}"?`, ok: "Delete" })) return;
     pages.splice(idx, 1);
     const nextIdx = Math.min(activePageIndex, pages.length - 1);
     activePageIndex = nextIdx;
@@ -2023,7 +2057,11 @@
     // GB9: single-page memory - drop cached drawings of non-active pages loaded from localStorage
     pages.forEach((p, i) => { if (i !== activePageIndex && p) { p.items = []; p.history = []; } });
   }
+  // Was the drawing edited since it was loaded or last saved? runLiveSync() never saves an empty board over a full one without an edit.
+  let editedSinceSave = false;
+  let savedItemCount = 0; // shapes in the saved copy of this page
   function pushHistory(snapshot) {
+    editedSinceSave = true;
     history.push(JSON.parse(JSON.stringify(snapshot)));
     if (history.length > 30) history.shift();
   }
@@ -2644,7 +2682,9 @@
         shapeDecor(c, shape, item.x, item.y, item.w, item.h);
 
         if (!(inlineEdit && inlineEdit.id === item.id)) {
-          const prefix = item.stepNum !== null && item.stepNum !== undefined ? item.stepNum + ". " : "";
+          // While the voice numbers show, the auto-number of the box is hidden: two numbers on one box are confusing.
+          const showsVoiceNumber = numbersShown && !target;
+          const prefix = item.stepNum !== null && item.stepNum !== undefined && !showsVoiceNumber ? item.stepNum + ". " : "";
           const isGroup = shape === "group";
           const hasText = !!item.label.trim();
           const display = hasText ? prefix + item.label.trim() : (isGroup ? prefix : prefix + "Tap to label");
@@ -2721,7 +2761,7 @@
       c.lineJoin = "round";
       c.stroke();
     }
-    if (!target) { drawResizeHandles(c, accent); drawCurveHandle(c); drawArrowEndpoints(c, accent); if (numbersShown) drawNumbers(c); }
+    if (!target) { drawResizeHandles(c, accent); drawCurveHandle(c); drawArrowEndpoints(c, accent); if (flash) drawFlash(c); if (numbersShown) drawNumbers(c); }
     c.restore();
     if (!target) { updateCtxMenu(); if (inlineEdit) positionInlineEditor(); }
   }
@@ -3761,6 +3801,7 @@
     renderBoard();
   }
   function doUndo() {
+    editedSinceSave = true;
     if (history.length > 0) items = history.pop();
     else items.pop();
     selectedId = null;
@@ -3960,7 +4001,7 @@
       const pdf = buildPdfFromJpeg(jpeg, out.width, out.height);
       triggerDownload(new Blob([pdf], { type: "application/pdf" }), "architecture-sketch.pdf");
     } catch (err) {
-      alert("Could not create the PDF: " + (err && err.message ? err.message : err));
+      AskCard.tell("Could not create the PDF: " + (err && err.message ? err.message : err));
     }
   });
 
@@ -4115,12 +4156,12 @@
     timerRemainingMs = timerTotalMs;
     updateTimerUI();
   });
-  timerSelect.addEventListener("change", () => {
+  timerSelect.addEventListener("change", async () => {
     timerRunning = false;
     timerStarted = false;
     if (timerTick) { clearInterval(timerTick); timerTick = null; }
     if (timerSelect.value === "custom") {
-      const raw = prompt("Custom focus timer minutes (1-180):", String(customTimerMins));
+      const raw = await AskCard.text({ title: "Focus timer", label: "Minutes (1 to 180)", value: String(customTimerMins), ok: "Set" });
       const parsed = Number(raw);
       if (raw !== null && Number.isFinite(parsed) && parsed >= 1 && parsed <= 180) customTimerMins = Math.round(parsed);
       else { timerSelect.value = "25"; }
@@ -4170,17 +4211,14 @@
   function isEditable(it) { return !!it && (it.kind === "box" || it.kind === "text" || it.kind === "sticky" || it.kind === "arrow"); }
 
   function updateCtxMenu() {
+    const dock = document.getElementById("micDock");
+    if (dock) dock.classList.toggle("typing", !!inlineEdit);
     const sel = items.find(it => it.id === selectedId) || null;
     const show = !!sel && !popupHidden && mode !== "erase";
     ctxMenu.classList.toggle("visible", show);
     if (!show) return;
     ctxEditBtn.style.display = isEditable(sel) ? "" : "none";
     ctxEditBtn.textContent = "T Edit";
-    // The selection decides what voice does: a selected shape takes commands, an open box only takes text.
-    document.getElementById("ctxVoiceBtn").style.display = inlineEdit ? "none" : "";
-    const voiceMsg = document.getElementById("ctxVoiceMsg");
-    if (inlineEdit) voiceMsg.textContent = "Typing: your voice only adds text to this box.";
-    else if (!voiceMsg.dataset.busy) voiceMsg.textContent = 'Say "green border", "write ..." or "remind me ..."';
     const shapeRow = document.getElementById("ctxShapeRow");
     const lineRow = document.getElementById("ctxLineRow");
     shapeRow.style.display = sel.kind === "box" ? "flex" : "none";
@@ -4678,7 +4716,14 @@
       if (Date.now() < suppressSyncUntil) { liveSyncBusy = false; return; }
       if (await checkBotBoard()) { liveSyncBusy = false; return; }
       if (activePageId() !== pid || !drawingLoaded()) { liveSyncBusy = false; return; }
+      if (!items.length && savedItemCount > 0 && !editedSinceSave) { // nobody removed these shapes: put the saved drawing back
+        liveSyncTimer = null;
+        if (window.__sketchpadReloadPage) await window.__sketchpadReloadPage(pid);
+        return;
+      }
       setLiveSyncState("pending");
+      editedSinceSave = false;
+      const itemCount = items.length;
       let pngDataUrl = null;
       try { pngDataUrl = liveSyncPngDataUrl(); } catch (_) { pngDataUrl = null; }
       const ts = new Date().toISOString();
@@ -4694,7 +4739,9 @@
       } catch (_) {}
       boardSaves--;
       setLiveSyncState(saved ? "ok" : "offline");
+      if (saved && activePageId() === pid) savedItemCount = itemCount;
       if (!saved && activePageId() === pid) {
+        editedSinceSave = true;
         // Keep the edit on screen and try again. With the new time, the next poll would put the old board back.
         pageTsMap[pid] = previousTs;
         if (!liveSyncTimer) liveSyncTimer = setTimeout(runLiveSync, 5000);
@@ -4726,6 +4773,8 @@
     resetInteractionState();
     pushHistory(items.filter(Boolean));
     items = data.items.filter(it => it && typeof it === "object" && typeof it.kind === "string");
+    savedItemCount = items.length;
+    editedSinceSave = false;
     selectedId = null;
     if (data.updatedAt) setPageTs(targetId, data.updatedAt);
     clearTimeout(liveSyncTimer);
@@ -4864,7 +4913,7 @@
 
     function loadBoardObject(data) {
       if (!data || !Array.isArray(data.items)) {
-        alert("That file does not look like a Sketchpad JSON drawing.");
+        AskCard.tell("That file does not look like a Sketchpad JSON drawing.");
         return;
       }
       if (typeof resetInteractionState === "function") resetInteractionState();
@@ -4899,7 +4948,7 @@
         const reader = new FileReader();
         reader.onload = () => {
           try { loadBoardObject(JSON.parse(String(reader.result || "{}"))); }
-          catch (err) { alert("Could not read JSON file: " + (err && err.message ? err.message : err)); }
+          catch (err) { AskCard.tell("Could not read JSON file: " + (err && err.message ? err.message : err)); }
         };
         reader.readAsText(file);
       });
@@ -4934,7 +4983,7 @@
           const r = await fetch("/api/snapshot?file=" + encodeURIComponent(fname) + "&t=" + Date.now(), { cache: "no-store" });
           if (r.ok) loadBoardObject(await r.json());
         } catch (err) {
-          alert("Could not load snapshot: " + (err && err.message ? err.message : err));
+          AskCard.tell("Could not load snapshot: " + (err && err.message ? err.message : err));
         }
         loadSnapSel.value = "";
       });
@@ -5340,8 +5389,6 @@
     ".pg-ctl .pg-lbl{font-size:11px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.04em}",
     ".pg-voice.listening{border-color:#ef4444!important;color:#ef4444!important;animation:pgPulse 1s ease-in-out infinite}",
     "@keyframes pgPulse{0%,100%{box-shadow:0 0 0 0 rgba(239,68,68,.55)}50%{box-shadow:0 0 0 6px rgba(239,68,68,0)}}",
-    ".pg-status{font-size:12px;padding:3px 10px;border-radius:999px;background:var(--bg-elevated);color:var(--text-primary);border:1px solid var(--border-default)}",
-    ".pg-status.listening{border-color:#ef4444;color:#ef4444}",
     ".pg-doc{font-size:12px;padding:4px 10px;border-radius:999px;border:1px solid var(--border-strong);color:var(--text-primary);text-decoration:none;white-space:nowrap}",
     ".pg-doc:hover{background:var(--bg-elevated)}",
     "@media (max-width:600px){.pg-ctl select.btn{max-width:60vw;flex:1 1 40%}}"
@@ -5368,16 +5415,21 @@
     '<select class="btn" id="folderSelect" aria-label="Folder" title="Choose a concept-area folder"></select>' +
     '<span class="pg-lbl">Page</span>' +
     '<select class="btn" id="pageSelect" aria-label="Page" title="Choose a whiteboard page"></select>' +
-    '<button type="button" class="btn pg-voice" id="voicePageBtn" title="Voice: say a page name or command: add task, add note, new page, undo (press V)">&#127908; Voice</button>' +
     '<button type="button" class="btn pg-qcap" id="quickCaptureBtn" title="Quick Capture: speak a thought to drop a sticky note (press Q)">&#128221; Quick Capture</button>' +
-    '<button type="button" class="btn pg-engine" id="voiceEngineBtn" hidden title="Switch voice engine between Laptop Whisper (offline) and Browser Web Speech">&#127897; Whisper</button>' +
+    '<button type="button" class="btn pg-engine" id="voiceEngineBtn" hidden></button>' +
     '<input type="text" class="pg-cmd-input" id="voiceCmdInput" placeholder="Type or dictate (Wispr Flow)&#8230; Ctrl+K" aria-label="Voice or typed command" autocomplete="off" spellcheck="false">' +
     '<button type="button" class="btn" id="renamePageBtn" title="Rename current page">&#9998; Rename</button>' +
     '<button type="button" class="btn" id="deletePageBtn" title="Delete current page">&#10005; Delete</button>' +
     '<button type="button" class="btn page-tab-add" id="newPageBtn" title="Create a new blank page in the selected folder">+ New Page</button>' +
-    '<a class="pg-doc" id="docLinkAnchor" href="/doc?page=p1" target="_blank" rel="noopener noreferrer" title="Open this page&#39;s Markdown notes">&#128196; Notes (.md) &#8599;</a>' +
-    '<span class="pg-status" id="voiceStatus" hidden></span>';
+    '<a class="pg-doc" id="docLinkAnchor" href="/doc?page=p1" target="_blank" rel="noopener noreferrer" title="Open this page&#39;s Markdown notes">&#128196; Notes (.md) &#8599;</a>';
   bar.appendChild(ctl);
+  // The microphone for commands and its messages. It works with or without a selected shape and also in full screen.
+  const micDock = document.createElement("div");
+  micDock.id = "micDock";
+  micDock.className = "mic-dock";
+  micDock.innerHTML = '<div id="voiceStatus" role="status" hidden></div>' +
+    '<button type="button" id="voicePageBtn" aria-label="Speak a command" title="Speak a command (press V). For example: make 1.1 green, write call the bank in 1.2, create a box, new page, undo">&#127908;</button>';
+  document.body.appendChild(micDock);
   const relatedBar = document.createElement("div");
   relatedBar.className = "related-bar";
   relatedBar.id = "relatedPagesBar";
@@ -5390,19 +5442,7 @@
   const voiceStatus = document.getElementById("voiceStatus");
   const docAnchor = document.getElementById("docLinkAnchor");
 
-  // Set while the "Speak a command" button of the selected shape is in use: { id } of that shape.
-  // Its messages are also shown beside that button, because the status text can be out of sight on a phone.
-  let selectionVoice = null;
-  let selectionMsgTimer = null;
-  function showBesideSelection(msg, listening, ms) {
-    const el = document.getElementById("ctxVoiceMsg");
-    clearTimeout(selectionMsgTimer);
-    el.textContent = msg;
-    el.dataset.busy = "1";
-    if (!listening) selectionMsgTimer = setTimeout(() => { delete el.dataset.busy; syncUI(); }, ms || 6000);
-  }
   function showStatus(msg, listening, ms) {
-    if (selectionVoice) showBesideSelection(msg, listening);
     if (!voiceStatus) return;
     clearTimeout(voiceToastTimer);
     voiceStatus.hidden = false;
@@ -5508,6 +5548,8 @@
     items = (data && Array.isArray(data.items)) ? data.items.filter(it => it && typeof it === "object" && typeof it.kind === "string") : [];
     history = [];
     loadedPageId = pid;
+    savedItemCount = items.length;
+    editedSinceSave = false;
     if (data && data.updatedAt && typeof setPageTs === "function") setPageTs(pid, data.updatedAt);
     if (data && data.docLink) { const m = catalog.find(p => p.id === pid); if (m) m.docLink = data.docLink; }
     suppressSyncUntil = Date.now() + 1200;
@@ -5569,6 +5611,7 @@
     return true;
   }
   window.__sketchpadOpenPage = openPageById;
+  window.__sketchpadReloadPage = loadPageIntoMemory;
 
   // Replace the old multi-page in-memory switch with on-demand single-page loading.
   switchPage = function (idx) {
@@ -5599,21 +5642,24 @@
   });
   pageSelect.addEventListener("change", () => { openPageById(pageSelect.value); });
 
-  document.getElementById("renamePageBtn").addEventListener("click", async () => {
-    const m = metaById(activePageId());
-    const next = prompt("Rename page:", m ? m.name : "");
-    if (!next || !next.trim()) return;
-    try {
-      const res = await fetch("/api/pages/rename", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: activePageId(), name: next.trim().slice(0, 60) }) });
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      applyCatalog(await fetchCatalog());
-    } catch (_) { showStatus("Rename failed", false); }
+  document.getElementById("renamePageBtn").addEventListener("click", () => {
+    const m = metaById(activePageId()), id = activePageId();
+    AskCard.text({
+      title: "Rename page", label: "Name", value: m ? m.name : "", ok: "Rename", busy: "Renaming\u2026",
+      run: async name => {
+        if (!name) throw new Error("Type or speak a name.");
+        const res = await fetch("/api/pages/rename", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, name: name.slice(0, 60) }) }).catch(() => null);
+        if (!res || !res.ok) throw new Error("Rename failed. Please try again.");
+        applyCatalog(await fetchCatalog());
+      }
+    });
   });
   document.getElementById("deletePageBtn").addEventListener("click", async () => {
     if (catalog.length <= 1) return;
     const id = activePageId();
     const m = metaById(id);
-    if (!confirm('Delete "' + (m ? m.name : id) + '"? (Folder pages are archived, not erased.)')) return;
+    if (!await AskCard.confirm({ title: 'Delete "' + (m ? m.name : id) + '"?', text: "Folder pages are archived, not erased.", ok: "Delete" })) return;
+    showStatus("Deleting page\u2026", false, 0);
     flushCurrentIfDirty();
     try {
       const res = await fetch("/api/pages/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
@@ -5623,25 +5669,31 @@
       const next = catalog[Math.min(Math.max(idx, 0), catalog.length - 1)];
       loadedPageId = null;
       if (next) await openPageById(next.id, { force: true });
+      showStatus("Deleted " + (m ? m.name : id), false);
     } catch (_) { showStatus("Delete failed", false); }
   });
-  document.getElementById("newPageBtn").addEventListener("click", async () => {
+  // Creates a page in the chosen folder and opens it. The "+ New Page" window and the voice command both use this.
+  async function createPage(name) {
     const folder = folderChoice === FOLDER_ALL ? "All" : folderChoice;
-    const hint = folder === "All" ? "" : " in " + folder;
-    const name = prompt("New page name" + hint + ":", "");
-    if (name === null) return;
     flushCurrentIfDirty();
-    try {
-      const res = await fetch("/api/pages/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ folder, name: name.trim() }) });
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      const data = await res.json();
-      applyCatalog(await fetchCatalog());
-      if (data && data.page) {
-        await openPageById(data.page.id, { force: true });
-        showStatus("Created " + data.page.name + " (" + data.page.folder + ")", false);
+    const res = await fetch("/api/pages/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ folder, name: name.slice(0, 60) }) }).catch(() => null);
+    const data = res && res.ok ? await res.json() : null;
+    if (!data || !data.page) throw new Error("Could not create the page. Please try again.");
+    const listed = Array.isArray(data.pages) && data.pages.some(p => p.id === data.page.id && p.folder);
+    applyCatalog(listed ? data : await fetchCatalog());
+    await openPageById(data.page.id, { force: true });
+    return data.page;
+  }
+  function askNewPage() {
+    AskCard.text({
+      title: "New page", text: "Folder: " + (folderChoice === FOLDER_ALL ? "chosen automatically" : folderChoice), label: "Name (type it, or tap the microphone)", ok: "Create", busy: "Creating page\u2026",
+      run: async name => {
+        const page = await createPage(name);
+        showStatus("Created " + page.name + " (" + page.folder + ")", false);
       }
-    } catch (_) { showStatus("Could not create page", false); }
-  });
+    });
+  }
+  document.getElementById("newPageBtn").addEventListener("click", askNewPage);
 
   // ---------- Related Pages Auto-Linking ----------
   const REL_STOP = new Set("the and for with from into this that your page plan daily board notes overview mind map v1 v2 l1 l2 l3".split(" "));
@@ -5777,37 +5829,68 @@
     scheduleLiveSync();
     return note;
   }
-  async function createVoicePage(title) {
-    const clean = String(title || "").trim().slice(0, 60);
-    if (!clean) return null;
-    const folder = folderChoice === FOLDER_ALL ? "All" : folderChoice;
-    flushCurrentIfDirty();
-    const res = await fetch("/api/pages/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ folder, name: clean }) });
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    const data = await res.json();
-    applyCatalog(await fetchCatalog());
-    if (data && data.page) {
-      await openPageById(data.page.id, { force: true });
-      return data.page;
+  // Voice: zoom in, out, to the whole board, or to one rectangle of it.
+  function showOnBoard(how, r) {
+    if (how === "fit") { fitBoardToView(false); return; }
+    if (how === "to") {
+      zoom = Math.max(MIN_ZOOM, Math.min(1.5, (canvasSize.w - 60) / (r.x2 - r.x1), (canvasSize.h - 60) / (r.y2 - r.y1)));
+      panX = canvasSize.w / 2 - (r.x1 + r.x2) / 2 * zoom;
+      panY = canvasSize.h / 2 - (r.y1 + r.y2) / 2 * zoom;
+      applyGridTransform();
+      renderBoard();
+      return;
     }
-    return null;
+    setZoomAround(zoom * (how === "in" ? 1.3 : 1 / 1.3), canvasSize.w / 2, canvasSize.h / 2);
   }
+  // Reads text aloud with the voice of the device. Pressing a microphone stops it.
+  function readAloud(text) {
+    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return false;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = "en-IN";
+    window.speechSynthesis.speak(utterance);
+    return true;
+  }
+  function stopReading() { if (window.speechSynthesis) window.speechSynthesis.cancel(); }
+
   // What each voice command does. The command list itself, with its key words and examples, is in js/voice-commands.js.
   // command is what the entry returned, then is a second command at the end of the sentence. Each returns the message to show.
   const VOICE_ACTIONS = {
-    undo: () => { doUndo(); return "Undo"; },
+    // Draw, move, resize, connect, delete, zoom, read ... (js/voice-board.js)
+    ...window.VoiceBoard.actions({
+      items: () => items,
+      setItems: list => { items = list; },
+      selected: () => selectedId,
+      select: id => { selectedId = id; },
+      remember: () => { if (inlineEdit) commitInlineEdit(); pushHistory(items); },
+      changed: () => { renderBoard(); saveLocal(); syncUI(); renderBoard(); }, // draw first; the server gets it in the background
+      newShape: (shape, w, h) => makeShape(shape, 0, 0, w, h, null, penColor),
+      newArrow: ends => ({ id: makeId(), kind: "arrow", ...ends, color: penColor }),
+      bounds: itemBounds,
+      moveItemBy,
+      freeSpot: findFreeSpot,
+      askWhich: askWhichBox,
+      show: showOnBoard,
+      speak: readAloud
+    }),
+    undo: () => {
+      if (!history.length) return "There is nothing to undo.";
+      doUndo();
+      return "Undo";
+    },
     task: command => { addVoiceTask(command.text); return 'Added task: "' + command.text.slice(0, 44) + '"'; },
     note: command => { addVoiceNote(command.text); return 'Added note: "' + command.text.slice(0, 44) + '"'; },
     page: async command => {
-      const p = await createVoicePage(command.text).catch(() => null);
-      return p ? 'Created page "' + p.name + '"' : "Could not create page";
+      if (!command.text) { askNewPage(); return "Say or type the name of the page"; }
+      showStatus("Creating page\u2026", false, 0);
+      try { return 'Created page "' + (await createPage(command.text)).name + '"'; } catch (err) { return err.message; }
     },
     write: (command, then) => {
       if (command.noText) return '"' + command.missing + '" cannot take text. Name a box inside it, or another box.';
       if (!command.box) return 'I could not find one box called "' + command.missing + '"';
       writeInBox(command.box, command.text, then && then.type === "color" ? then : null);
       if (then && then.type === "reminder") VOICE_ACTIONS.reminder(then);
-      return 'Written in "' + (command.box.label || "").split("\n")[0].slice(0, 30) + '"';
+      return "Written in " + numberOf(command.box) + ': "' + command.text.slice(0, 60) + '"';
     },
     color: command => (colorByVoice(selectedId, command) || {}).message,
     reminder: command => { openReminder(command, selectedId); return "Check the reminder, then open Google Calendar"; }
@@ -5831,25 +5914,53 @@
   // Not a command, but a box is selected: never guess, show what was heard and let the user decide with one tap.
   function offerToWrite(heard) {
     const it = items.find(i => i.id === selectedId);
-    showStatus('I heard "' + heard.slice(0, 80) + '". That is not a command.', false, 8000);
-    showBesideSelection('I heard "' + heard.slice(0, 80) + '". That is not a command. ', false, 12000);
+    showStatus('I heard "' + heard.slice(0, 80) + '". That is not a command, so nothing changed. To open a page, say "open" and its name. ', false, 12000);
     if (!it || (it.kind !== "box" && it.kind !== "sticky")) return;
-    const write = document.createElement("button");
-    write.type = "button";
-    write.id = "ctxWriteHeard";
-    write.className = "ctx-btn mini";
-    write.textContent = "Write it in this box";
-    write.addEventListener("click", () => {
+    statusButton("ctxWriteHeard", "Write it in this box", () => {
       if (!items.includes(it)) return;
       writeInBox(it, heard, null);
-      showBesideSelection("Written.", false);
+      showStatus("Written.", false);
     });
-    document.getElementById("ctxVoiceMsg").append(write);
-    syncUI(); // the menu is taller now: place it again
+  }
+  // A button inside the voice message.
+  function statusButton(id, label, onTap) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = id;
+    button.className = "ctx-btn mini";
+    button.textContent = label;
+    button.addEventListener("click", onTap);
+    voiceStatus.append(button);
   }
 
+  // Is this text a command the board can carry out now? A command for a box that is not there does not count.
+  function isCommand(text) {
+    if (window.VoiceBox.spokenNumber(text)) return !!window.VoiceBox.find(text, items, selectedId);
+    const { command } = window.VoiceCommands.parse(text, { items, selectedId, onSelection: !!itemExists(selectedId) });
+    return !!command && !command.missing && !(command.boxName && !window.VoiceBox.find(command.boxName, items, selectedId));
+  }
+  // Runs what was spoken, then shows the time from the last spoken word to the finished drawing.
+  async function runSpoken(transcript, usedMode, engineLabel, lastWordAt) {
+    const heardAt = Date.now();
+    const before = { selected: selectedId, items, board: JSON.stringify(items) };
+    await executeVoiceTranscript(transcript, usedMode, engineLabel);
+    if (usedMode !== "quick_note" && (selectedId !== before.selected || items !== before.items || JSON.stringify(items) !== before.board)) flashShape(selectedId);
+    if (usedMode === "command") { // keep the board and its numbers in view; a tap brings the menu back
+      popupHidden = true;
+      updateCtxMenu();
+    }
+    await new Promise(done => requestAnimationFrame(done));
+    const now = Date.now(), seconds = ((now - lastWordAt) / 1000).toFixed(1);
+    if (voiceStatus.hidden) return;
+    const time = document.createElement("span");
+    time.className = "voice-time";
+    time.textContent = " \u23F1 " + seconds + " s";
+    time.title = "Waiting for the words: " + (heardAt - lastWordAt) + " ms. Changing the board: " + (now - heardAt) + " ms.";
+    voiceStatus.append(time);
+  }
   async function executeVoiceTranscript(transcript, usedMode, engineLabel) {
-    const clean = window.VoiceWords.fix(transcript).trim();
+    let clean = window.VoiceWords.fix(transcript).trim();
+    if (usedMode !== "quick_note") clean = window.VoiceHeard.tidy(clean, isCommand); // typed and Whisper commands get the same care
     if (!clean) { showStatus("No speech detected", false); return; }
     const tag = engineLabel ? ("[" + engineLabel + "] ") : "";
     if (usedMode === "quick_note") {
@@ -5857,13 +5968,20 @@
       showStatus("\uD83D\uDCDD " + tag + 'Note: "' + clean.slice(0, 48) + '"', false, 3500);
       return;
     }
-    const onSelection = usedMode === "selection" && !!selectionVoice;
-    if (onSelection) {
-      if (!itemExists(selectionVoice.id)) { showStatus("That shape is no longer on the board", false); return; }
-      selectedId = selectionVoice.id; // the shape the user spoke about, even if another was tapped meanwhile
+    const onSelection = !!itemExists(selectedId);
+    const waiting = waitingCommand;
+    waitingCommand = null;
+    if (waiting && Date.now() < waiting.until && window.VoiceBox.find(clean, items, selectedId)) { // the answer to "Which box?"
+      showStatus("\uD83C\uDFA4 " + tag + waiting.resume(clean), false, 5000);
+      return;
     }
-    if (waitingColor && Date.now() < waitingColor.until && window.VoiceBox.find(clean, items, selectedId)) { // the answer to "Which box?"
-      showStatus("\uD83C\uDFA4 " + tag + colorByVoice(null, { ...waitingColor.asked, boxName: clean }).message, false, 5000);
+    // Only a number: select that shape, so the next command can be about it.
+    const numbered = window.VoiceBox.spokenNumber(clean) ? window.VoiceBox.find(clean, items, selectedId) : null;
+    if (numbered) {
+      selectedId = numbered.id;
+      syncUI();
+      renderBoard();
+      showStatus("\uD83C\uDFA4 " + tag + "Selected " + numberOf(numbered) + ". Now say what to do with it.", false, 6000);
       return;
     }
     const { text, command, then } = window.VoiceCommands.parse(clean, { items, selectedId, onSelection });
@@ -5874,13 +5992,12 @@
       if (then && command.type !== "write") await VOICE_ACTIONS[then.type](then); // "write" handles both itself, as one undo step
       if (message) { showStatus("\uD83C\uDFA4 " + tag + message, false, 5000); return; }
     }
-    if (onSelection) { // never leave the page from here
-      offerToWrite(clean);
-      return;
-    }
-    // Not a command: look for a page with this name.
-    const query = clean.replace(/^(?:(?:hey|ok|okay|please|uh|um|erm)\s+)+/i, "").trim();
-    if (!query) { showStatus("No command detected", false); return; }
+    // Not a command. Another page opens only on a clear request ("open system design"): a misheard command must never
+    // take the user away from the drawing, which looks as if it was erased.
+    const asked = clean.match(/^(?:(?:hey|ok|okay|please|uh|um|erm|can you|could you)[\s,]+)*(?:open|go to|switch to|show|load)\s+(?:the\s+)?(?:page\s+(?:called\s+|named\s+)?)?(.+)$/i);
+    if (!asked) { offerToWrite(clean); return; }
+    const query = /^\d+$/.test(asked[1]) ? "page " + asked[1] : asked[1];
+    const cameFrom = { id: activePageId(), name: (metaById(activePageId()) || {}).name || activePageId() };
     try {
       const res = await fetch("/api/active-page", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query, source: "voice" }) });
       const data = await res.json();
@@ -5890,10 +6007,10 @@
         if (!catalog.some(p => p.id === data.pageId)) applyCatalog(await fetchCatalog());
         await openPageById(data.pageId, { force: data.pageId === loadedPageId ? false : undefined });
         renderDropdowns();
-        showStatus("\uD83C\uDFA4 " + tag + '"' + clean + '" \u2192 ' + (data.name || data.pageId), false, 4000);
+        showStatus("\uD83C\uDFA4 " + tag + 'Opened the page "' + (data.name || data.pageId) + '". ', false, 15000);
+        if (cameFrom.id !== data.pageId) statusButton("voiceBackBtn", 'Back to "' + cameFrom.name + '"', () => { openPageById(cameFrom.id); showStatus('Back on "' + cameFrom.name + '"', false); });
       } else {
-        if (itemExists(selectedId)) offerToWrite(clean);
-        else showStatus("\uD83C\uDFA4 " + tag + 'No page matched "' + clean + '"', false, 4000);
+        showStatus("\uD83C\uDFA4 " + tag + 'No page found for "' + query + '". You are still on "' + cameFrom.name + '".', false, 6000);
       }
     } catch (_) { showStatus("Voice lookup failed (server offline?)", false); }
   }
@@ -5902,37 +6019,41 @@
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const voiceEngineBtn = document.getElementById("voiceEngineBtn");
   const voiceCmdInput = document.getElementById("voiceCmdInput");
-  const ENGINE_STORAGE_KEY = "sketchpad_voice_engine";
+  const ENGINE_STORAGE_KEY = "sketchpad_voice_mode";
   let whisperInfo = { available: false, running: false, httpsPort: 8767, lanIp: "192.168.0.104" };
-  let useWhisperEngine = false;
+  // Two ways to speak, never at the same time (one button switches):
+  //   fast      the browser listens. The default, for commands and short text.
+  //   dictate   the browser microphone stays off. Laptop Whisper listens when it is there; without it (phone, cloud link)
+  //             the user speaks with an app of their own, such as Wispr Flow or the keyboard's microphone.
+  let dictateMode = false;
   let recog = null, listening = false, voiceMode = "command";
   let wRec = null; // active Whisper MediaStream/AudioContext recorder
 
-  function renderEngineBadge() {
-    if (!voiceEngineBtn) return;
-    if (!whisperInfo.available) {
-      voiceEngineBtn.hidden = true;
-      useWhisperEngine = false;
-      return;
-    }
-    voiceEngineBtn.hidden = false;
-    voiceEngineBtn.classList.toggle("whisper-on", useWhisperEngine);
-    voiceEngineBtn.innerHTML = useWhisperEngine ? "&#127897; Whisper" : "&#127760; Web Speech";
-    voiceEngineBtn.title = useWhisperEngine
-      ? "Using Laptop Whisper (offline, zero cost). Click to switch to Browser Web Speech."
-      : "Using Browser Web Speech (en-IN). Click to switch to Laptop Whisper.";
-  }
+  const usesWhisper = () => dictateMode && whisperInfo.available;
+  const usesOwnApp = () => dictateMode && !whisperInfo.available;
 
+  function renderModeButton() {
+    if (!voiceEngineBtn) return;
+    voiceEngineBtn.hidden = false;
+    voiceEngineBtn.classList.toggle("whisper-on", dictateMode);
+    voiceEngineBtn.textContent = dictateMode ? "\u2328 Dictate" : "\u26A1 Fast voice";
+    voiceEngineBtn.title = !dictateMode ? "Fast voice: the browser listens. Best for commands. Click for Dictate mode."
+      : usesWhisper() ? "Dictate: Whisper on this laptop listens, the browser microphone is off. Best for long text and names. Click for Fast voice."
+      : "Dictate: the browser microphone is off. Speak with Wispr Flow or your keyboard's microphone. Click for Fast voice.";
+  }
   if (voiceEngineBtn) {
     voiceEngineBtn.addEventListener("click", () => {
       voiceEngineBtn.blur();
-      if (!whisperInfo.available) return;
-      useWhisperEngine = !useWhisperEngine;
-      try { localStorage.setItem(ENGINE_STORAGE_KEY, useWhisperEngine ? "whisper" : "webspeech"); } catch (_) {}
-      renderEngineBadge();
-      showStatus(useWhisperEngine ? "Voice engine: Laptop Whisper (offline)" : "Voice engine: Browser Web Speech (en-IN)", false, 2500);
+      if (voiceTyping) voiceTyping.stop();
+      if (listening) stopListening({ cancel: true });
+      dictateMode = !dictateMode;
+      try { localStorage.setItem(ENGINE_STORAGE_KEY, dictateMode ? "dictate" : "fast"); } catch (_) {}
+      renderModeButton();
+      showStatus(voiceEngineBtn.title.split(" Click")[0], false, 5000);
     });
   }
+  try { dictateMode = localStorage.getItem(ENGINE_STORAGE_KEY) === "dictate"; } catch (_) {}
+  renderModeButton();
 
   (async function detectLocalWhisper() {
     try {
@@ -5946,10 +6067,7 @@
           httpsPort: data.httpsPort || 8767,
           lanIp: data.lanIp || "192.168.0.104"
         };
-        let pref = null;
-        try { pref = localStorage.getItem(ENGINE_STORAGE_KEY); } catch (_) {}
-        useWhisperEngine = pref !== "webspeech";
-        renderEngineBadge();
+        renderModeButton();
       }
     } catch (_) {}
   })();
@@ -6005,7 +6123,6 @@
 
   function clearVoiceButtons() {
     voiceBtn.classList.remove("listening", "recording");
-    document.getElementById("ctxVoiceBtn").classList.remove("listening", "recording");
     if (numbersShown) hideNumbersAfter(4000);
     if (quickCaptureBtn) quickCaptureBtn.classList.remove("listening", "recording");
   }
@@ -6093,7 +6210,7 @@
           return;
         }
         if (typing) { typing.onText(data.text); return; }
-        await executeVoiceTranscript(data.text, targetMode, "Whisper " + (data.ms ? data.ms + "ms" : ""));
+        await runSpoken(data.text, targetMode, "Whisper", lastSoundAt);
       } catch (e) {
         typingProblem = "Whisper transcription failed (server offline?)";
         report(typingProblem, false, 4500);
@@ -6114,7 +6231,7 @@
         if (!spokeAt) spokeAt = now;
         lastSoundAt = now;
       } else {
-        if (spokeAt && (now - lastSoundAt) > 1800) {
+        if (spokeAt && (now - lastSoundAt) > (typing ? 1800 : 1000)) {
           finalize(true);
         } else if (!spokeAt && (now - startedAt) > 8000) {
           finalize(true);
@@ -6134,7 +6251,7 @@
       quickCaptureBtn.classList.add("recording");
       showStatus("\uD83D\uDD34 Recording note (Whisper)\u2026 tap again to stop", true, 0);
     } else {
-      (targetMode === "selection" ? document.getElementById("ctxVoiceBtn") : voiceBtn).classList.add("recording");
+      voiceBtn.classList.add("recording");
       showNumbers();
       showStatus("\uD83D\uDD34 Recording (Whisper)\u2026 tap again to stop", true, 0);
     }
@@ -6146,10 +6263,11 @@
     return null;
   }
 
+  let finishSpeaking = null; // runs what was heard so far; returns false when nothing was heard
   function toggleVoice(captureMode) {
-    const targetMode = captureMode === "quick_note" || captureMode === "selection" ? captureMode : "command";
-    if (targetMode !== "selection") selectionVoice = null;
+    const targetMode = captureMode === "quick_note" ? captureMode : "command";
     if (voiceTyping) voiceTyping.stop(); // only one feature can use the microphone at a time
+    stopReading();
     if (listening) {
       const wasSame = voiceMode === targetMode;
       // If Whisper is recording and same button pressed, stop & transcribe immediately!
@@ -6157,12 +6275,20 @@
         stopListening({ cancel: false });
         return;
       }
+      if (wasSame && finishSpeaking && finishSpeaking()) return; // words were heard: a second tap means "done", not "cancel"
       stopListening({ cancel: true });
       voiceStatus.hidden = true;
       if (wasSame) return;
     }
 
-    if (useWhisperEngine && whisperInfo.available) {
+    if (usesOwnApp() && voiceCmdInput && targetMode !== "quick_note") {
+      showNumbers();
+      hideNumbersAfter(30000);
+      showStatus("Dictate mode: speak into the command box at the top with Wispr Flow or your keyboard's microphone.", false, 7000);
+      voiceCmdInput.focus();
+      return;
+    }
+    if (usesWhisper()) {
       startWhisperRecording(targetMode);
       return;
     }
@@ -6170,8 +6296,9 @@
     const why = voiceUnavailableReason();
     if (why) {
       if (targetMode === "quick_note") {
-        const typed = prompt("Quick Capture sticky note (" + why + "):");
-        if (typed && typed.trim()) { addVoiceNote(typed.trim()); showStatus("\uD83D\uDCDD Added note", false, 3000); }
+        AskCard.text({ title: "Quick Capture", text: why, label: "Note", ok: "Add note" }).then(typed => {
+          if (typed) { addVoiceNote(typed); showStatus("\uD83D\uDCDD Added note", false, 3000); }
+        });
       } else {
         showStatus(why, false, 7000);
         if (!window.isSecureContext && voiceCmdInput) { try { voiceCmdInput.focus(); } catch (_) {} }
@@ -6181,14 +6308,40 @@
     voiceMode = targetMode;
     recog = new SR();
     recog.lang = "en-IN";
-    recog.interimResults = false;
+    recog.interimResults = true;
     recog.maxAlternatives = 5;
-    recog.continuous = false;
-    recog.onresult = async (ev) => {
-      const transcript = ev.results && ev.results[0] ? window.VoiceWords.best(Array.from(ev.results[0], guess => guess.transcript)).trim() : "";
-      const usedMode = voiceMode;
+    recog.continuous = true; // a short pause must not cut "in 1.1 write the ... bank" in two; js/voice-heard.js decides when to stop
+    const thisRecog = recog;
+    const usedMode = targetMode;
+    const heardAs = guesses => (usedMode === "quick_note" ? window.VoiceWords.best(guesses) : window.VoiceHeard.choose(guesses.map(window.VoiceWords.fix), isCommand)).trim();
+    let done = false, soFar = "", heard = "", lastWordAt = 0, waiting = null;
+    // The user has finished: run it once, whether the browser sent its final words or not.
+    const finish = async () => {
+      if (done || !heard || recog !== thisRecog) return;
+      done = true;
+      clearTimeout(waiting);
       stopListening({ cancel: true });
-      await executeVoiceTranscript(transcript, usedMode, "");
+      await runSpoken(heard, usedMode, "", lastWordAt);
+    };
+    finishSpeaking = () => { if (done || !heard || recog !== thisRecog) return false; finish(); return true; };
+    recog.onresult = (ev) => {
+      if (done || recog !== thisRecog || !ev.results || !ev.results.length) return; // some phones send the final words twice
+      const guesses = window.VoiceHeard.join(ev.results);
+      if (!guesses.length || !guesses[0]) return;
+      const isFinal = ev.results[ev.results.length - 1].isFinal;
+      heard = heardAs(guesses);
+      const isNew = guesses[0].toLowerCase() !== soFar.toLowerCase();
+      if (isNew) { soFar = guesses[0]; if (!isFinal || !lastWordAt) lastWordAt = Date.now(); }
+      showStatus(heard + "\u2026", true, 0); // show the words while they are spoken
+      const { command } = window.VoiceCommands.parse(heard, { items, selectedId, onSelection: !!itemExists(selectedId) });
+      const isComplete = usedMode !== "quick_note" && window.VoiceCommands.isQuick(command);
+      if (isFinal && isComplete) { finish(); return; }
+      if (!isNew && waiting) return;
+      clearTimeout(waiting);
+      waiting = setTimeout(() => {
+        try { thisRecog.stop(); } catch (_) {} // the browser now sends its final words and ends
+        waiting = setTimeout(finish, 500);
+      }, window.VoiceHeard.waitAfter(heard, isComplete));
     };
     recog.onerror = (ev) => {
       stopListening({ cancel: true });
@@ -6198,6 +6351,7 @@
       else showStatus("Voice error: " + (err || "unknown"), false);
     };
     recog.onend = () => {
+      if (!done && heard && listening && recog === thisRecog) { finish(); return; } // phones end by themselves after a pause
       if (listening && !wRec) {
         listening = false;
         clearVoiceButtons();
@@ -6211,10 +6365,9 @@
         quickCaptureBtn.classList.add("listening");
         showStatus("Quick Capture\u2026 speak your note", true, 0);
       } else {
-        const forSelection = voiceMode === "selection";
-        (forSelection ? document.getElementById("ctxVoiceBtn") : voiceBtn).classList.add("listening");
+        voiceBtn.classList.add("listening");
         showNumbers();
-        showStatus(forSelection ? "Listening\u2026 say a command for this box" : "Listening (en-IN)\u2026 say a command or page name", true, 0);
+        showStatus(itemExists(selectedId) ? "Listening\u2026 for the selected shape, or say another number" : "Listening\u2026 say a command, or open and a page name", true, 0);
       }
     } catch (_) { showStatus("Could not start voice", false); }
   }
@@ -6226,6 +6379,7 @@
     voiceTyping = window.VoiceTyping.start({
       // For each text box: what it is editing now, or null when it is closed.
       fields: {
+        askInput: () => (AskCard.isAskingText() ? "ask" : null),
         inlineEditor: () => (inlineEdit ? itemExists(inlineEdit.id) : null),
         mainLabelInput: () => itemExists(selectedId),
         fsLabelInput: () => itemExists(selectedId),
@@ -6235,24 +6389,25 @@
         gb10NotesEdit: () => (document.getElementById("gb10NotesEdit").hidden ? null : document.getElementById("gb10NotesPath").textContent)
       },
       whisper: {
-        isOn: () => useWhisperEngine && whisperInfo.available,
+        isOn: usesWhisper,
         start: typing => startWhisperRecording("typing", typing),
         stop: cancel => { if (wRec && voiceMode === "typing") stopListening({ cancel }); }
       },
-      // While a box is open, everything spoken is text. Commands are for a selected shape ("Speak a command") or the Voice button.
+      // While a box is open, everything spoken is text. Commands go to the violet microphone.
       takeCommand: (fieldId, itemId, spoken) => {
         const { command } = window.VoiceCommands.parse(spoken, { items, selectedId: itemId });
         const isCommand = !!command && !(command.boxName && !window.VoiceBox.find(command.boxName, items, itemId));
-        return { text: spoken, message: isCommand ? 'Typed as text. For a command, close the box and tap "Speak a command".' : "" };
+        return { text: spoken, message: isCommand ? 'Typed as text. For a command, close the box and tap the violet microphone.' : "" };
       },
+      ownDictationApp: usesOwnApp,
       bestGuess: guesses => window.VoiceWords.best(guesses),
-      promptStart: (fieldId, value) => (["sdNotes", "notesModalInput", "gb10NotesEdit"].includes(fieldId) ? -1 : window.VoiceBox.promptStart(value)),
+      promptStart: (fieldId, value) => (["askInput", "sdNotes", "notesModalInput", "gb10NotesEdit"].includes(fieldId) ? -1 : window.VoiceBox.promptStart(value)),
       nextBox: (fieldId, itemId) => {
         const box = fieldId === "inlineEditor" ? window.VoiceBox.next(items, itemId) : null;
         if (box) openInlineEdit(box.id);
         return !!box;
       },
-      stopVoiceCommands: () => { if (listening) { stopListening({ cancel: true }); voiceStatus.hidden = true; } },
+      stopVoiceCommands: () => { stopReading(); if (listening) { stopListening({ cancel: true }); voiceStatus.hidden = true; } },
       // The user tapped away while the last words were still being recognised: add them to the label they were meant for.
       onLateText: (fieldId, itemId, text) => {
         if (!["inlineEditor", "mainLabelInput", "fsLabelInput"].includes(fieldId)) return; // a closed window was saved or cancelled
@@ -6299,11 +6454,6 @@
     });
   }
 
-  document.getElementById("ctxVoiceBtn").addEventListener("click", () => {
-    if (!itemExists(selectedId)) return;
-    if (!listening) selectionVoice = { id: selectedId };
-    toggleVoice("selection");
-  });
   voiceBtn.addEventListener("click", () => { voiceBtn.blur(); toggleVoice("command"); });
   if (quickCaptureBtn) quickCaptureBtn.addEventListener("click", () => { quickCaptureBtn.blur(); toggleVoice("quick_note"); });
   window.addEventListener("keydown", (e) => {

@@ -10,13 +10,14 @@
  *   type        name of the command, for example "color"
  *   does        what it does, in a few plain words (help list)
  *   examples    sentences to say (help list and tests)
+ *   quick       true, or a function of the command: nothing more can follow it, so the app may stop listening at once
  *   inBox       true when it also works while the user dictates into an open box
  *   endsWith    action words that can begin this command after another sentence: "call the bank, CHANGE the color to green"
  *   read(words, phrase, context)
  *               returns { type, ... } or null. Look for key words, not for a fixed sentence, and return null when the phrase
  *               has words this command does not know. That is what keeps normal sentences safe.
  * }
- * context = { items, selectedId, inBox, onSelection, now }; onSelection is true for the "Speak a command" button of a selected shape
+ * context = { items, selectedId, inBox, onSelection, now }; onSelection is true when a shape is selected
  *
  * Later, a phrase that no entry understands could be sent to an AI model: that belongs in the app, where parse() returns
  * no command. Everything here keeps working without it.
@@ -72,7 +73,13 @@
     return { text, command: tail, then: null };
   }
 
-  const VoiceCommands = { add, parse, wordsOf, list: () => entries.slice() };
+  // Is this command complete, so that waiting for more words is a waste of time? "Delete 2" is not: "point 3" may follow.
+  function isQuick(command) {
+    const entry = command && entries.find(e => e.type === command.type);
+    return !!entry && (typeof entry.quick === "function" ? entry.quick(command) : !!entry.quick);
+  }
+
+  const VoiceCommands = { add, parse, wordsOf, isQuick, list: () => entries.slice() };
   if (typeof module !== "undefined") module.exports = VoiceCommands;
   else window.VoiceCommands = VoiceCommands;
 })();
