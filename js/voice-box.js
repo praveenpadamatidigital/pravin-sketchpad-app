@@ -26,19 +26,76 @@
     return x > group.x && x < group.x + group.w && y > group.y && y < group.y + group.h;
   }
 
-  // Boxes in the order a person reads them: section by section from the left, each from top to bottom. Boxes outside sections come last.
-  function readingOrder(items) {
-    const down = (a, b) => a.y - b.y || a.x - b.x;
-    const boxes = items.filter(canHoldText);
-    const groups = items.filter(isGroup).sort((a, b) => a.x - b.x || a.y - b.y);
-    const ordered = [];
-    groups.forEach(g => boxes.filter(b => isInside(b, g)).sort(down).forEach(b => { if (!ordered.includes(b)) ordered.push(b); }));
-    return ordered.concat(boxes.filter(b => !ordered.includes(b)).sort(down));
+  // ---------- Box numbers ----------
+  // Every box has a number, worked out from where it is, so nothing is saved: 1, 2, 3 for the sections and 2.1, 2.2 for the
+  // boxes inside section 2 (2.1.1 one level deeper). Sections come first from the left, then the boxes outside them.
+  // Arrows and free text have numbers too. At each level they come after the boxes, so a new arrow never renumbers a box.
+  // Freehand pen strokes have none: one handwritten word is many strokes.
+  const isBoxLike = it => it.kind === "box" || it.kind === "sticky";
+  const isNumbered = it => (isBoxLike(it) ? it.w > 0 && it.h > 0 : it.kind === "arrow" || (it.kind === "text" && !!it.label));
+  // Where an object is. An arrow counts as the point in its middle.
+  function placeOf(it) {
+    if (isBoxLike(it)) return it;
+    return it.kind === "arrow" ? { x: (it.x1 + it.x2) / 2, y: (it.y1 + it.y2) / 2, w: 0, h: 0 } : { x: it.x, y: it.y, w: 0, h: 0 };
+  }
+  const area = it => placeOf(it).w * placeOf(it).h;
+  function holds(outer, inner) {
+    const place = placeOf(inner);
+    return outer !== inner && outer.kind === "box" && area(outer) > area(inner) * 1.3 && isInside(place, outer) &&
+      (isGroup(outer) || (place.x >= outer.x && place.y >= outer.y && place.x + place.w <= outer.x + outer.w && place.y + place.h <= outer.y + outer.h));
+  }
+  // Row by row, each row from the left. Boxes whose tops differ by less than half a box count as one row.
+  function byRows(list) {
+    const rows = [], y = it => placeOf(it).y, h = it => Math.max(20, placeOf(it).h);
+    list.slice().sort((a, b) => y(a) - y(b)).forEach(it => {
+      const row = rows[rows.length - 1];
+      if (row && y(it) - y(row[0]) < Math.min(h(it), h(row[0])) / 2) row.push(it);
+      else rows.push([it]);
+    });
+    return rows.flatMap(row => row.sort((a, b) => placeOf(a).x - placeOf(b).x));
+  }
+  const boxesFirst = list => byRows(list.filter(isBoxLike)).concat(byRows(list.filter(it => !isBoxLike(it))));
+  // Returns [{ item, number, x, y }] in reading order: number is for example "2.3", x and y say where to draw it.
+  function numbering(items) {
+    const all = items.filter(isNumbered);
+    const parentOf = new Map(all.map(it => [it, all.filter(o => holds(o, it)).sort((a, b) => area(a) - area(b))[0] || null]));
+    const childrenOf = parent => all.filter(it => parentOf.get(it) === parent);
+    const result = [];
+    function number(list, prefix) {
+      list.forEach((item, i) => {
+        const own = prefix + (i + 1);
+        result.push({ item, number: own, x: placeOf(item).x, y: placeOf(item).y });
+        number(boxesFirst(childrenOf(item)), own + ".");
+      });
+    }
+    const top = childrenOf(null);
+    const sections = top.filter(it => isGroup(it) || childrenOf(it).some(isBoxLike)).sort((a, b) => a.x - b.x || a.y - b.y);
+    number(sections.concat(boxesFirst(top.filter(it => !sections.includes(it)))), "");
+    return result;
+  }
+  // Speech writes a number in many ways: "box 2.3", "2 3", "2-3" and "two point three" all give "2.3".
+  // null when the words are not just a number.
+  function spokenNumber(name) {
+    const words = String(name || "").toLowerCase().replace(/\b(?:the|box|number|section|arrow|line|note|text|item|object)\b/g, " ").replace(/[-,]/g, " ").replace(/\b(?:point|dot)\b|\./g, " . ").trim().split(/\s+/);
+    const parts = words.filter(w => w !== ".").map(w => (/^\d{1,3}$/.test(w) ? w : words.includes(".") && w === "to" ? "2" : words.includes(".") && w === "for" ? "4" : NUMBERS[w] ? String(NUMBERS[w]) : ""));
+    return parts.length && parts.length <= 4 && parts.every(Boolean) ? parts.map(Number).join(".") : null;
   }
 
-  // Returns the box a spoken name means, or null when none or several fit.
+  // The boxes that can hold text, in the order of their numbers.
+  function readingOrder(items) {
+    return numbering(items).map(n => n.item).filter(canHoldText);
+  }
+
+  // Returns the box a spoken name or number means, or null when none or several fit. A number can also mean a section.
   function find(name, items, selectedId) {
     if (/^\s*(?:this|that|the selected|the current)(?: box| one)?\s*$|^\s*(?:it|here)\s*$/i.test(name)) return items.find(i => i.id === selectedId && canHoldText(i)) || null;
+    const number = spokenNumber(name);
+    if (number) {
+      const withNumber = n => (numbering(items).find(x => x.number === n) || {}).item;
+      // "2.3" is sometimes written "23": read it digit by digit when no object is number 23.
+      const found = withNumber(number) || (/^\d\d+$/.test(number) && withNumber(number.split("").join(".")));
+      return found || null;
+    }
     const ordered = readingOrder(items);
     let position = 0;
     let words = wordsOf(name).filter(w => {
@@ -65,6 +122,10 @@
 
   // Returns { box, text } for a sentence that fills a box, { missing: name } when the box was not found, or null for any other sentence.
   function parse(spoken, items, selectedId) {
+    const found = parseFill(spoken, items, selectedId);
+    return found && found.box && !canHoldText(found.box) ? { missing: (found.box.label || found.box.kind).split("\n")[0].slice(0, 30), noText: true } : found;
+  }
+  function parseFill(spoken, items, selectedId) {
     const phrase = String(spoken || "").trim().replace(/^please\s+/i, "").replace(/[.!?]+$/, "");
     if (/^(?:add|create|new|quick)\s+(?:task|sticky|note|page)\b/i.test(phrase)) return null; // older commands keep their meaning
     let m = phrase.match(/^(?:in|into|inside|under|to)\s+(.+?)[\s,:]+(?:write|add|type|enter|put|say)[\s,:]+(.+)$/is);
@@ -105,7 +166,7 @@
   const entry = {
     type: "write",
     does: "Write in a box without opening it",
-    examples: ["In outcome 1 write farmer registration completed", "Write call the bank in the first box", "Add interview practice to wins today"],
+    examples: ["In outcome 1 write farmer registration completed", "Write call the bank in the first box", "Add interview practice to wins today", "In box 1 write call the office"],
     inBox: false,
     read(words, phrase, context) {
       const found = parse(phrase, context.items, context.selectedId);
@@ -120,7 +181,7 @@
     return i >= 0 ? ordered[i + 1] || null : null;
   }
 
-  const VoiceBox = { entry, parse, find, addTo, promptStart, next };
+  const VoiceBox = { entry, parse, find, numbering, addTo, promptStart, next };
   if (typeof module !== "undefined") module.exports = VoiceBox;
   else { window.VoiceBox = VoiceBox; window.VoiceCommands.add(entry); }
 })();

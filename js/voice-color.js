@@ -65,7 +65,8 @@
     if (rest.length) { // perhaps the name of a box
       if (!hasVerb || rest.some(w => /^(?:not|don.?t|never|no)$/.test(w))) return null;
       const action = words.findIndex(w => VERBS.has(w));
-      const first = words.indexOf(rest[0]);
+      let first = words.indexOf(rest[0]);
+      if (words[first - 1] === "one") first--; // "one point two": here "one" is part of a number
       const namedFirst = /^(?:in|on|for)$/.test(words[0]); // "in outcome 2, make the border green"
       if (first < action && !namedFirst) return null;
       const last = words.lastIndexOf(rest[rest.length - 1]);

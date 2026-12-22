@@ -1780,6 +1780,42 @@
    *   not a command, a box selected               show what was heard and offer to write it there
    * The board has one selection at a time.
    */
+  // Box numbers (js/voice-box.js) are drawn only while voice is listening for a command, and a few seconds longer.
+  let numbersShown = false, numbersTimer = null, numbersHideAt = 0;
+  function showNumbers() {
+    clearTimeout(numbersTimer);
+    numbersHideAt = 0;
+    numbersShown = true;
+    renderBoard();
+  }
+  // Hides the numbers after ms. A longer wait that is already running is kept.
+  function hideNumbersAfter(ms) {
+    clearTimeout(numbersTimer);
+    numbersHideAt = Math.max(numbersHideAt, Date.now() + ms);
+    numbersTimer = setTimeout(() => { numbersShown = false; numbersHideAt = 0; renderBoard(); }, numbersHideAt - Date.now());
+  }
+  function drawNumbers(c) {
+    // The badges keep their size on the screen, a little smaller on a zoomed-out board so they cover less text.
+    const size = Math.min(1, Math.max(0.78, zoom / 0.7)) / zoom;
+    c.save();
+    c.font = "700 " + 12 * size + "px system-ui, sans-serif";
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    for (const { number, x: left, y: top } of window.VoiceBox.numbering(items)) {
+      const w = c.measureText(number).width + 11 * size, h = 17 * size;
+      const x = left - w * 0.6, y = top - h * 0.6; // hangs over the top left corner, mostly outside, so the text stays readable
+      c.beginPath();
+      c.roundRect(x, y, w, h, h / 2);
+      c.fillStyle = "#7C3AED";
+      c.fill();
+      c.lineWidth = 1.4 * size;
+      c.strokeStyle = "#FFFFFF";
+      c.stroke();
+      c.fillStyle = "#FFFFFF";
+      c.fillText(number, x + w / 2, y + h / 2 + 0.5 * size);
+    }
+    c.restore();
+  }
   let waitingColor = null; // { asked, until }: a colour command that still needs a box
   // Runs a spoken colour command on the named box, or on the shape with this id. Returns { message } for the user, or null
   // when the words name a box that does not exist: then they were not a command.
@@ -1789,7 +1825,9 @@
     if (!asked.color) return { message: "I do not have " + asked.name + ". Say green, blue, red, orange, black or white." };
     if (!it) {
       waitingColor = { asked, until: Date.now() + 30000 };
-      return { message: 'Which box? Press Voice and say its name, for example "outcome 2".' };
+      showNumbers(); // so the user can answer with a number
+      hideNumbersAfter(30000);
+      return { message: 'Which box? Press Voice and say its number or name, for example "2.1".' };
     }
     waitingColor = null;
     if (!(inlineEdit && inlineEdit.id === it.id)) pushHistory(items); // while the label is open, commitInlineEdit() records the undo step
@@ -2683,7 +2721,7 @@
       c.lineJoin = "round";
       c.stroke();
     }
-    if (!target) { drawResizeHandles(c, accent); drawCurveHandle(c); drawArrowEndpoints(c, accent); }
+    if (!target) { drawResizeHandles(c, accent); drawCurveHandle(c); drawArrowEndpoints(c, accent); if (numbersShown) drawNumbers(c); }
     c.restore();
     if (!target) { updateCtxMenu(); if (inlineEdit) positionInlineEditor(); }
   }
@@ -5765,6 +5803,7 @@
       return p ? 'Created page "' + p.name + '"' : "Could not create page";
     },
     write: (command, then) => {
+      if (command.noText) return '"' + command.missing + '" cannot take text. Name a box inside it, or another box.';
       if (!command.box) return 'I could not find one box called "' + command.missing + '"';
       writeInBox(command.box, command.text, then && then.type === "color" ? then : null);
       if (then && then.type === "reminder") VOICE_ACTIONS.reminder(then);
@@ -5967,6 +6006,7 @@
   function clearVoiceButtons() {
     voiceBtn.classList.remove("listening", "recording");
     document.getElementById("ctxVoiceBtn").classList.remove("listening", "recording");
+    if (numbersShown) hideNumbersAfter(4000);
     if (quickCaptureBtn) quickCaptureBtn.classList.remove("listening", "recording");
   }
 
@@ -6095,6 +6135,7 @@
       showStatus("\uD83D\uDD34 Recording note (Whisper)\u2026 tap again to stop", true, 0);
     } else {
       (targetMode === "selection" ? document.getElementById("ctxVoiceBtn") : voiceBtn).classList.add("recording");
+      showNumbers();
       showStatus("\uD83D\uDD34 Recording (Whisper)\u2026 tap again to stop", true, 0);
     }
   }
@@ -6172,6 +6213,7 @@
       } else {
         const forSelection = voiceMode === "selection";
         (forSelection ? document.getElementById("ctxVoiceBtn") : voiceBtn).classList.add("listening");
+        showNumbers();
         showStatus(forSelection ? "Listening\u2026 say a command for this box" : "Listening (en-IN)\u2026 say a command or page name", true, 0);
       }
     } catch (_) { showStatus("Could not start voice", false); }
