@@ -787,6 +787,7 @@
     </div>
   </div>
 </div>
+<script src="js/folder-discovery.js"></script>
 <script>
 
 /* ===== GB10: Cloud (GitHub) mode for always-on GitHub Pages hosting =====
@@ -809,18 +810,12 @@
   var LS_REPO = "sketchpad_gh_repo_v1", LS_TOKEN = "sketchpad_gh_token_v1", LS_BRANCH = "sketchpad_gh_branch_v1";
   var LS_ACTIVE = "sketchpad_gh_active_v1";
   var DEFAULT_REPO_NAME = "pravin-whiteboard-data";
-  var DOMAINS = [
-    { folder: "Daily Planning", dir: "daily-planning" },
-    { folder: "GenAI", dir: "genai" }, { folder: "System Design", dir: "system-design" },
-    { folder: "Design Patterns", dir: "design-patterns" }, { folder: "Cloud AWS", dir: "cloud-aws" },
-    { folder: "Cloud Azure", dir: "cloud-azure" }, { folder: "Cloud Solution Architect", dir: "cloud-solution-architect" },
-    { folder: "Udemy React", dir: "udemy-react" }
-  ];
-  var DOMAIN_DIRS = DOMAINS.map(function (d) { return d.dir; });
-  var FOLDER_ORDER = DOMAINS.map(function (d) { return d.folder; }).concat(["General"]);
+  // The Folder menu. The rules live in js/folder-discovery.js; refreshFolders() below keeps this list up to date.
+  var DOMAINS = window.FolderDiscovery.mergeFolders([]);
+  function isMenuFolder(name) { return name === "General" || DOMAINS.some(function (f) { return f.folder === name; }); }
   var GENERAL_IDS = { p1: 1, p2: 1, p3_t1v5: 1, p4: 1 };
   var BOARD_CORE_KEYS = { pageId: 1, updatedAt: 1, source: 1, clientId: 1, syncIp: 1, itemCount: 1, items: 1 };
-  var FILE_TTL = 4000, LIST_TTL = 8000;
+  var FILE_TTL = 4000, LIST_TTL = 8000, CATALOG_TTL = 8000;
 
   function lsGet(k) { try { return localStorage.getItem(k) || ""; } catch (_) { return ""; } }
   function lsSet(k, v) { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (_) {} }
@@ -849,7 +844,7 @@
 
   // ---------- GitHub Contents API ----------
   var fileCache = {};  // path -> { etag, sha, text, exists, at }
-  var listCache = {};  // dir -> { etag, names, at }
+  var listCache = {};  // dir -> { etag, names, dirs, shas, treeSha, at }. shas: name -> version id of that file or folder
   function ghUrl(p) {
     var c = cfg();
     return "https://api.github.com/repos/" + c.repo.split("/").map(encodeURIComponent).join("/") + "/contents/" +
@@ -861,8 +856,10 @@
     return h;
   }
   var authFailed = false;
-  async function ghGetFile(p, force) {
+  // listedSha (optional): the version shown in the folder listing. If we already hold it, no request is needed.
+  async function ghGetFile(p, force, listedSha) {
     var now = Date.now(), c = fileCache[p];
+    if (!force && listedSha && c && c.exists && c.sha === listedSha) return c;
     if (!force && c && now - c.at < FILE_TTL) return c;
     var hdr = {};
     if (c && c.etag) hdr["If-None-Match"] = c.etag;
@@ -879,17 +876,21 @@
   }
   async function ghListDir(dir, force) {
     var now = Date.now(), c = listCache[dir];
-    if (!force && c && now - c.at < LIST_TTL) return c.names;
+    // The top-level listing carries a version id for each folder. Same id means nothing in the folder changed.
+    var treeSha = dir ? ((listCache[""] || {}).shas || {})[dir] : null;
+    if (!force && c && ((treeSha && c.treeSha === treeSha) || now - c.at < LIST_TTL)) return c.names;
     var hdr = {};
     if (c && c.etag) hdr["If-None-Match"] = c.etag;
     var r = await nativeFetch(ghUrl(dir) + "?ref=" + encodeURIComponent(cfg().branch), { headers: ghHeaders(hdr), cache: "no-store" });
-    if (r.status === 304 && c) { c.at = now; return c.names; }
+    if (r.status === 304 && c) { c.at = now; c.treeSha = treeSha; return c.names; }
     if (r.status === 404) { listCache[dir] = { names: [], at: now }; return []; }
     if (r.status === 401 || r.status === 403) { authFailed = true; setGhBadge(); throw new Error("GitHub auth failed (HTTP " + r.status + ")"); }
     if (!r.ok) throw new Error("GitHub LIST " + dir + " HTTP " + r.status);
     var arr = await r.json();
-    var names = Array.isArray(arr) ? arr.filter(function (x) { return x && x.type === "file"; }).map(function (x) { return x.name; }) : [];
-    listCache[dir] = { names: names, etag: r.headers.get("ETag"), at: now };
+    var namesOfType = function (type) { return Array.isArray(arr) ? arr.filter(function (x) { return x && x.type === type; }).map(function (x) { return x.name; }) : []; };
+    var names = namesOfType("file"), shas = {};
+    (Array.isArray(arr) ? arr : []).forEach(function (x) { if (x) shas[x.name] = x.sha; });
+    listCache[dir] = { names: names, dirs: namesOfType("dir"), shas: shas, treeSha: treeSha, etag: r.headers.get("ETag"), at: now };
     return names;
   }
   var writeChains = {};
@@ -911,7 +912,7 @@
         if (r.ok) {
           var j = await r.json();
           fileCache[p] = { exists: true, text: text, sha: j.content && j.content.sha, etag: null, at: Date.now() };
-          var dir = p.split("/")[0]; delete listCache[dir];
+          var dir = p.split("/")[0]; delete listCache[dir]; forgetCatalog();
           setGhBadge("saved");
           return fileCache[p].sha;
         }
@@ -930,7 +931,7 @@
       var r = await nativeFetch(ghUrl(p), { method: "DELETE", headers: ghHeaders({ "Content-Type": "application/json" }), body: JSON.stringify({ message: message || ("Sketchpad: delete " + p), sha: cur.sha, branch: cfg().branch }) });
       if (!r.ok) throw new Error("GitHub DELETE " + p + " HTTP " + r.status);
       fileCache[p] = { exists: false, at: Date.now() };
-      delete listCache[p.split("/")[0]];
+      delete listCache[p.split("/")[0]]; forgetCatalog();
     });
   }
 
@@ -985,31 +986,90 @@
     var parts = s.split("/");
     if (parts.length !== 2 || parts.some(function (x) { return !x || x === "." || x === ".."; })) return null;
     var top = parts[0].toLowerCase();
-    if (DOMAIN_DIRS.indexOf(top) < 0 && top !== "pages") return null;
+    var known = DOMAINS.find(function (f) { return f.dir.toLowerCase() === top; });
+    if (!known && top !== "pages") return null;
     if (!/\.json$/i.test(parts[1]) || /^\./.test(parts[1])) return null;
-    return top + "/" + parts[1];
+    return (known ? known.dir : "pages") + "/" + parts[1]; // the real name, because GitHub paths are case-sensitive
   }
   function parseJson(t) { try { return JSON.parse(String(t || "").replace(/^\uFEFF/, "")); } catch (_) { return null; } }
   async function readJsonFile(p) { var f = await ghGetFile(p); return f.exists ? parseJson(f.text) : null; }
+  // Reads a board file that a folder listing named. Free when the listing shows that it has not changed.
+  async function readListedJson(dir, name) {
+    var f = await ghGetFile(dir + "/" + name, false, ((listCache[dir] || {}).shas || {})[name]);
+    return f.exists ? parseJson(f.text) : null;
+  }
   async function rawIndexPages() { var idx = await readJsonFile("pages/index.json"); return idx && Array.isArray(idx.pages) ? idx.pages : []; }
   async function removedIds() { var r = await readJsonFile(".sketchpad-state/removed-pages.json"); return new Set(r && Array.isArray(r.removed) ? r.removed.map(safePageId) : []); }
   function folderForFile(rel) {
     var parts = String(rel || "").replace(/\\/g, "/").toLowerCase().split("/");
     if (parts.length !== 2) return null;
-    var fd = DOMAINS.find(function (f) { return f.dir === parts[0]; });
+    var fd = DOMAINS.find(function (f) { return f.dir.toLowerCase() === parts[0]; });
     return fd ? fd.folder : null;
   }
   function folderForEntry(e) {
     var byFile = e && e.file ? folderForFile(e.file) : null;
     if (byFile) return byFile;
-    if (e && typeof e.folder === "string" && FOLDER_ORDER.indexOf(e.folder) >= 0) return e.folder;
+    if (e && typeof e.folder === "string" && isMenuFolder(e.folder)) return e.folder;
     var id = safePageId(e && e.id);
     if (GENERAL_IDS[id]) return "General";
     if (/^p\d+$/.test(id) && parseInt(id.slice(1), 10) >= 5 && parseInt(id.slice(1), 10) <= 13) return "GenAI";
     return "General";
   }
   function prettyName(base) { return String(base || "").replace(/[-_]+/g, " ").trim().replace(/\b\w/g, function (c) { return c.toUpperCase(); }) || "Page"; }
-  async function buildCatalog() {
+  // Finds new whiteboard folders in the GitHub repo, so that nobody has to edit this file to add one.
+  async function refreshFolders() {
+    var candidates = ((listCache[""] || {}).dirs || []).filter(FolderDiscovery.isCandidateDir);
+    var found = [];
+    for (var i = 0; i < candidates.length; i++) {
+      var board = await firstBoardIn(candidates[i]);
+      if (board) found.push({ dir: candidates[i], board: board });
+    }
+    DOMAINS = FolderDiscovery.mergeFolders(found);
+  }
+  async function firstBoardIn(dir) {
+    var names = (await ghListDir(dir)).filter(FolderDiscovery.isBoardFileName).sort();
+    for (var i = 0; i < names.length; i++) {
+      var json = await readListedJson(dir, names[i]);
+      if (FolderDiscovery.isBoard(json)) return json;
+    }
+    return null;
+  }
+  // Fetches everything the page list needs in a few parallel rounds. One at a time takes too long on a phone.
+  // A failed read is ignored here, because loadCatalog() asks for it again.
+  async function prefetchCatalog() {
+    var ignore = function () {};
+    await ghListDir("");
+    var dirs = ["pages"].concat(FolderDiscovery.BUILT_IN_FOLDERS.map(function (f) { return f.dir; }),
+      ((listCache[""] || {}).dirs || []).filter(FolderDiscovery.isCandidateDir));
+    var reads = [rawIndexPages().catch(ignore), removedIds().catch(ignore)];
+    await Promise.all(dirs.map(async function (dir) {
+      var names = (await ghListDir(dir).catch(ignore)) || [];
+      if (dir === "pages") return; // these boards are named in pages/index.json
+      names.filter(FolderDiscovery.isBoardFileName).forEach(function (nm) { reads.push(readListedJson(dir, nm).catch(ignore)); });
+    }));
+    await Promise.all(reads);
+  }
+
+  // The page list is asked for every second or so. Callers share one load and reuse its result for CATALOG_TTL.
+  var catalogCache = null, catalogLoad = null, lastCatalog = null;
+  function forgetCatalog() { catalogCache = null; catalogLoad = null; } // call after every write to GitHub
+  function buildCatalog() {
+    if (catalogCache && Date.now() - catalogCache.at < CATALOG_TTL) return Promise.resolve(catalogCache.pages);
+    if (catalogLoad) return catalogLoad;
+    var load = prefetchCatalog().then(loadCatalog).then(function (pages) {
+      if (catalogLoad === load) { catalogCache = { pages: pages, at: Date.now() }; catalogLoad = null; }
+      lastCatalog = pages;
+      return pages;
+    }, function (err) {
+      if (catalogLoad === load) catalogLoad = null;
+      if (lastCatalog) return lastCatalog; // a short network drop must not empty the menus
+      throw err;
+    });
+    catalogLoad = load;
+    return load;
+  }
+  async function loadCatalog() {
+    await refreshFolders();
     var out = [], ids = new Set(), files = new Set();
     var raw = await rawIndexPages();
     raw.forEach(function (e) {
@@ -1037,7 +1097,7 @@
         var id2 = safePageId(base.toLowerCase());
         if (ids.has(id2) || pagesDirNames.indexOf(id2 + ".json") >= 0) id2 = safePageId(fd.dir + "-" + base.toLowerCase());
         if (ids.has(id2) || removed.has(id2)) continue;
-        var disk = await readJsonFile(rel);
+        var disk = await readListedJson(fd.dir, nm);
         if (!disk || typeof disk !== "object" || !(Array.isArray(disk.items) || typeof disk.pageId === "string")) continue;
         var name = disk && typeof disk.pageName === "string" && disk.pageName.trim() ? disk.pageName.trim().slice(0, 60) : prettyName(base);
         if (fd.dir === "daily-planning" && dailyName(id2)) name = dailyName(id2);
@@ -1076,15 +1136,14 @@
     return { activePageId: null, activePageSeq: 0 };
   }
   async function pagesListPayload() {
+    var catalog = await buildCatalog();
     var idx = (await readJsonFile("pages/index.json")) || {};
-    var pages = (await buildCatalog()).map(function (e) {
-      var o = { id: e.id, name: e.name, folder: e.folder, docLink: (e.file || ("pages/" + e.id + ".json")).replace(/\.json$/i, ".md") };
+    var pages = catalog.map(function (e) {
+      var o = { id: e.id, name: e.name, folder: e.folder, docLink: (mappedRel(e.file) || ("pages/" + e.id + ".json")).replace(/\.json$/i, ".md") };
       if (e.file) o.file = e.file;
       if (e.discovered) o.discovered = true;
       return o;
     });
-    // docLink must follow the resolved file; compute precisely
-    for (var i = 0; i < pages.length; i++) pages[i].docLink = (await docRel(pages[i].id));
     var folders = DOMAINS.map(function (d) { return d.folder; }).concat(pages.some(function (p) { return p.folder === "General"; }) ? ["General"] : []);
     var a = activeState();
     return { pages: pages, folders: folders, activePageId: a.activePageId, activePageSeq: a.activePageSeq || 0, updatedAt: idx.updatedAt || null, mode: "github" };
@@ -1144,6 +1203,7 @@
   function detectFolderHint(norm) {
     var padded = " " + norm + " ";
     for (var i = 0; i < FOLDER_HINTS.length; i++) for (var j = 0; j < FOLDER_HINTS[i].phrases.length; j++) if (padded.indexOf(" " + FOLDER_HINTS[i].phrases[j] + " ") >= 0) return FOLDER_HINTS[i].folder;
+    for (var k = 0; k < DOMAINS.length; k++) if (padded.indexOf(" " + normSpeech(DOMAINS[k].folder) + " ") >= 0) return DOMAINS[k].folder; // folders found on GitHub
     return null;
   }
   function matchPageQuery(query, catalog) {
@@ -1205,7 +1265,7 @@
         var file = mappedRel(p && p.file) || prevFile[id];
         if (file) out.file = file;
         if (prevFolder[id]) out.folder = prevFolder[id];
-        else if (p && typeof p.folder === "string" && FOLDER_ORDER.indexOf(p.folder) >= 0) out.folder = p.folder;
+        else if (p && typeof p.folder === "string" && isMenuFolder(p.folder)) out.folder = p.folder;
         return out;
       });
       if (!clean.length) clean.push({ id: "p1", name: "Page 1" });
@@ -1506,7 +1566,7 @@
       lsSet(LS_REPO, repo); lsSet(LS_BRANCH, branch); if (token) lsSet(LS_TOKEN, token);
       msg.textContent = "Checking access...";
       try {
-        fileCache = {}; listCache = {};
+        fileCache = {}; listCache = {}; forgetCatalog(); lastCatalog = null;
         var r = await nativeFetch("https://api.github.com/repos/" + repo, { headers: ghHeaders(), cache: "no-store" });
         if (!r.ok) throw new Error("repo HTTP " + r.status);
         var idx = await ghGetFile("pages/index.json", true);
@@ -4449,34 +4509,52 @@
   let botCheckBusy = false;
   let botFlashTimer = null;
   let suppressSyncUntil = 0;
+  let boardSaves = 0; // saves still on their way. Until they land, the server returns the board from before the edit.
 
   async function syncPageDirect(pid, pageItems) {
     if (!LIVE_SYNC || !pid) return;
+    boardSaves++;
     try {
       const ts = new Date().toISOString();
       setPageTs(pid, ts);
       const body = JSON.stringify({ updatedAt: ts, clientId: CLIENT_ID, items: pageItems });
       await fetch("/api/sync?page=" + encodeURIComponent(pid), { method: "POST", headers: { "Content-Type": "application/json" }, body });
-    } catch (_) {}
+    } catch (_) {} finally { boardSaves--; }
   }
 
   async function runLiveSync() {
     if (!LIVE_SYNC) return;
     if (liveSyncBusy) { liveSyncAgain = true; return; }
-    liveSyncBusy = true;
     const pid = activePageId();
+    // Never save a page before its own drawing has loaded: the canvas is still empty and would overwrite the saved board.
+    const drawingLoaded = () => !!window.__sketchpadLoadedPageId && window.__sketchpadLoadedPageId() === pid;
+    if (!drawingLoaded()) { liveSyncTimer = null; return; }
+    liveSyncBusy = true;
     try {
       if (Date.now() < suppressSyncUntil) { liveSyncBusy = false; return; }
       if (await checkBotBoard()) { liveSyncBusy = false; return; }
-      if (activePageId() !== pid) { liveSyncBusy = false; return; }
+      if (activePageId() !== pid || !drawingLoaded()) { liveSyncBusy = false; return; }
       setLiveSyncState("pending");
       let pngDataUrl = null;
       try { pngDataUrl = liveSyncPngDataUrl(); } catch (_) { pngDataUrl = null; }
       const ts = new Date().toISOString();
       const body = JSON.stringify({ updatedAt: ts, clientId: CLIENT_ID, items, pngDataUrl });
+      const previousTs = pageTsMap[pid];
       setPageTs(pid, ts);
-      const res = await fetch("/api/sync?page=" + encodeURIComponent(pid), { method: "POST", headers: { "Content-Type": "application/json" }, body });
-      setLiveSyncState(res && res.ok ? "ok" : "offline");
+      liveSyncTimer = null; // these edits are being saved now
+      let saved = false;
+      boardSaves++;
+      try {
+        const res = await fetch("/api/sync?page=" + encodeURIComponent(pid), { method: "POST", headers: { "Content-Type": "application/json" }, body });
+        saved = !!(res && res.ok);
+      } catch (_) {}
+      boardSaves--;
+      setLiveSyncState(saved ? "ok" : "offline");
+      if (!saved && activePageId() === pid) {
+        // Keep the edit on screen and try again. With the new time, the next poll would put the old board back.
+        pageTsMap[pid] = previousTs;
+        if (!liveSyncTimer) liveSyncTimer = setTimeout(runLiveSync, 5000);
+      }
     } catch (_) {
       setLiveSyncState("offline");
     } finally {
@@ -4541,12 +4619,15 @@
     if (!LIVE_SYNC || botCheckBusy) return false;
     botCheckBusy = true;
     const pid = activePageId();
+    const tsBefore = getPageTs(pid), savingBefore = boardSaves > 0;
     try {
       const res = await fetch("/api/board?page=" + encodeURIComponent(pid) + "&t=" + Date.now(), { cache: "no-store" });
       if (!res || !res.ok) return false;
       if (activePageId() !== pid) return false;
       if (activeStroke || dragState || resizeState || labelDrag || curveDrag) return false;
       const data = await res.json();
+      // Our own save overlapped this request, so the answer may be older than what is on screen.
+      if (savingBefore || boardSaves > 0 || getPageTs(pid) !== tsBefore) return false;
       if (data && Array.isArray(data.items) && data.updatedAt &&
           String(data.updatedAt) !== getPageTs(pid) &&
           (!data.clientId || data.clientId !== CLIENT_ID)) {
@@ -4624,7 +4705,8 @@
   if (LIVE_SYNC) {
     if (liveSyncPill) liveSyncPill.hidden = false;
     // Check for a Grok Bot board FIRST, so a fresh F5 loads it instead of re-syncing stale localStorage.
-    checkBotBoard().then(applied => { if (!applied) scheduleLiveSync(); });
+    // Opening a page never saves it. Only an edit does (saveLocal() schedules that).
+    checkBotBoard();
     setInterval(checkBotBoard, 1000);
     window.addEventListener("pagehide", () => { clearTimeout(liveSyncTimer); runLiveSync(); });
   }
@@ -5126,6 +5208,7 @@
   try { folderChoice = localStorage.getItem("sketchpad_folder_choice_v1") || FOLDER_ALL; } catch (_) {}
   let catalog = [];          // metadata only: {id, name, folder, docLink}
   let loadedPageId = null;   // the ONLY page whose items are in memory
+  window.__sketchpadLoadedPageId = () => loadedPageId; // runLiveSync() checks this before it saves
   let switchSeq = 0;
   let seenActiveSeq = null;
   let pendingActive = null;
@@ -5177,7 +5260,9 @@
     const order = ["Daily Planning", "GenAI", "System Design", "Design Patterns", "Cloud AWS", "Cloud Azure", "Cloud Solution Architect", "General"];
     const present = new Set(catalog.map(p => p.folder || "General"));
     serverFolders.forEach(f => { if (f !== "General") present.add(f); });
-    return order.filter(f => present.has(f)).concat(Array.from(present).filter(f => !order.includes(f)));
+    const known = order.filter(f => f !== "General" && present.has(f));
+    const added = Array.from(present).filter(f => !order.includes(f)); // folders found automatically
+    return known.concat(added, present.has("General") ? ["General"] : []);
   }
   function updateDocLink() {
     if (docAnchor) docAnchor.href = "/doc?page=" + encodeURIComponent(activePageId());
@@ -5250,8 +5335,14 @@
     items = [];
     history = [];
     selectedId = null;
+    loadedPageId = null;
   }
+  let pageLoads = 0; // page loads still running; pollActivePage() must not start another one over them
   async function loadPageIntoMemory(pid) {
+    pageLoads++;
+    try { return await fetchPageIntoMemory(pid); } finally { pageLoads--; }
+  }
+  async function fetchPageIntoMemory(pid) {
     const mySeq = ++switchSeq;
     const res = await fetch("/api/board?page=" + encodeURIComponent(pid) + "&t=" + Date.now(), { cache: "no-store" });
     if (!res || !res.ok) throw new Error("board " + (res && res.status));
@@ -5998,6 +6089,8 @@
         if (ni >= 0) activePageIndex = ni;
         renderDropdowns();
       }
+      // The open page failed to load earlier (for example no network): try again, because it is not saved until it loads.
+      if (!loadedPageId && !pageLoads && catalog.some(p => p.id === activePageId())) await loadPageIntoMemory(activePageId());
       if (seenActiveSeq === null) { seenActiveSeq = seq; return; } // baseline on load: do not jump
       if (seq > seenActiveSeq && idx.activePageId) {
         if (activeStroke || dragState || resizeState || labelDrag || curveDrag) { pendingActive = { seq, id: idx.activePageId }; return; }
