@@ -788,6 +788,9 @@
   </div>
 </div>
 <script src="js/folder-discovery.js"></script>
+<script src="js/voice-typing.js"></script>
+<script src="js/voice-color.js"></script>
+<script src="js/free-spot.js"></script>
 <script>
 
 /* ===== GB10: Cloud (GitHub) mode for always-on GitHub Pages hosting =====
@@ -1728,6 +1731,20 @@
     const found = PEN_COLORS.find(c => c.key === key);
     return (found && found.hex) ? found.hex : cssVar("--text-primary");
   }
+  // A box can have a border colour of its own (item.borderColor, set by voice). Without it, border and text share item.color.
+  let colorPreviewId = null; // shape just coloured by voice: show its real border although it is selected
+  function borderColorOf(item) { return resolveColor(item.borderColor || item.color); }
+  function setBorderColorByVoice(id, colorKey) {
+    const it = items.find(i => i.id === id);
+    if (!it) return false;
+    if (!(inlineEdit && inlineEdit.id === id)) pushHistory(items); // while the label is open, commitInlineEdit() records the undo step
+    if ((it.kind === "box" && !isIconItem(it)) || it.kind === "sticky") it.borderColor = colorKey;
+    else it.color = colorKey; // arrows, lines, text and icons have no separate border
+    colorPreviewId = id;
+    saveLocal();
+    renderBoard();
+    return true;
+  }
   function makeId() {
     return "item_" + Math.random().toString(36).slice(2, 10);
   }
@@ -2508,7 +2525,7 @@
         if (shape === "group") c.fillStyle = isSel ? accentTint : "rgba(148, 163, 184, 0.06)";
         c.fill();
         c.lineWidth = isSel ? 2.6 : 1.9;
-        c.strokeStyle = isSel ? accent : stroke;
+        c.strokeStyle = isSel && item.id !== colorPreviewId ? accent : borderColorOf(item);
         if (shape === "group") c.setLineDash([8, 6]);
         c.stroke();
         c.setLineDash([]);
@@ -2621,7 +2638,8 @@
       c.restore();
 
       c.lineWidth = isSel ? 2.4 : 1;
-      c.strokeStyle = isSel ? accent : st.edge;
+      c.strokeStyle = isSel && item.id !== colorPreviewId ? accent : (item.borderColor ? resolveColor(item.borderColor) : st.edge);
+      if (item.borderColor) c.lineWidth = 2.4;
       c.stroke();
 
       c.beginPath();
@@ -2768,6 +2786,7 @@
 
   // ---------- Inline label editor (tap directly on text) ----------
   const inlineEditor = document.getElementById("inlineEditor");
+  let voiceTyping = null; // js/voice-typing.js, started in the voice section below
   function openInlineEdit(id) {
     const it = items.find(i => i.id === id);
     if (!isLabelable(it)) return;
@@ -2789,14 +2808,16 @@
     const it = items.find(i => i.id === inlineEdit.id);
     if (!it) { closeInlineEdit(false); return; }
     const lc = labelCenter(it);
-    const fs = (it.kind === "text" ? 15 : 14) * zoom;
+    const fs = Math.max(14, (it.kind === "text" ? 15 : 14) * zoom); // stay readable when the board is zoomed out, as on a phone
     inlineEditor.style.fontSize = fs + "px";
     inlineEditor.style.fontWeight = it.kind === "sticky" ? "600" : "500";
     const lines = (inlineEditor.value || "Label text").split(/\r?\n/);
     const textW = (() => { ctx.save(); ctx.font = "500 15px system-ui"; const w = Math.max(...lines.map(l => ctx.measureText(l || " ").width)); ctx.restore(); return w; })();
-    const wPx = Math.max(110, Math.min(canvasSize.w - 16, textW * zoom + 44));
+    const wPx = Math.max(110, Math.min(canvasSize.w - 16, textW * fs / 15 + 44));
     const lhPx = fs * 1.32;
-    const hPx = Math.max(fs + 14, lines.length * lhPx + 12);
+    inlineEditor.style.width = Math.round(wPx) + "px";
+    inlineEditor.style.height = "0px"; // so scrollHeight gives the real height, with long lines wrapped
+    const hPx = Math.min(canvasSize.h - 8, Math.max(fs + 14, lines.length * lhPx + 12, inlineEditor.scrollHeight + 3));
     inlineEditor.style.height = Math.round(hPx) + "px";
     let left, top;
     const sx = lc.x * zoom + panX, sy = lc.y * zoom + panY;
@@ -2824,7 +2845,7 @@
     // record undo only if changed
     const before = JSON.parse(ie.before);
     const prev = before.find(i => i.id === ie.id);
-    if (it && prev && (prev.label || "") !== (it.label || "")) history.push(before);
+    if (it && prev && ((prev.label || "") !== (it.label || "") || prev.borderColor !== it.borderColor || prev.color !== it.color)) history.push(before);
     closeInlineEdit(true);
     syncUI();
     renderBoard();
@@ -2842,7 +2863,10 @@
     }
     e.stopPropagation();
   });
-  inlineEditor.addEventListener("blur", () => { if (inlineEdit) commitInlineEdit(); });
+  inlineEditor.addEventListener("blur", () => {
+    if (voiceTyping && voiceTyping.isListening() && !document.hasFocus()) return; // the browser is asking to use the microphone
+    if (inlineEdit) commitInlineEdit();
+  });
   ["pointerdown", "pointerup", "pointermove"].forEach(t => inlineEditor.addEventListener(t, e => e.stopPropagation()));
 
 
@@ -4124,6 +4148,7 @@
       if (!sel) return;
       pushHistory(items);
       sel.color = c.key;
+      delete sel.borderColor; // the colour buttons colour the border and the text together
       saveLocal();
       renderBoard();
     });
@@ -4254,6 +4279,7 @@
     pushHistory(items);
     it.label = sdLabel.value;
     it.notes = sdNotes.value;
+    if (it.color !== sdColorChoice) delete it.borderColor; // a new colour here applies to the border and the text
     it.color = sdColorChoice;
     if (it.kind === "box") it.shape = sdShapeChoice;
     if (isResizable(it)) {
@@ -5045,6 +5071,7 @@
       const it = items.find(x => x.id === id);
       if (!it) return;
       editingNotesId = id;
+      backdrop.dataset.itemId = id; // voice typing needs to know whose notes are open
       tipEl.style.display = "none";
       lastTipId = null;
       const firstLine = (it.label || "Box").split("\n")[0];
@@ -5559,27 +5586,22 @@
   };
 
   // ---------- Non-overlapping Placement + Voice Task / Note / Page Actions ----------
+  // Empty place for a new note or task (rules: js/free-spot.js). When the visible
+  // part is full, the place is outside the drawing, so zoom out to show it.
   function findFreeSpot(w, h) {
-    const viewW = (canvasSize.w || 900) / zoom;
-    const viewH = (canvasSize.h || 600) / zoom;
-    const cx = (-panX) / zoom + viewW / 2 - w / 2;
-    const cy = (-panY) / zoom + viewH / 2 - h / 2;
-    const pad = 18;
-    function overlaps(x, y) {
-      for (const it of items) {
-        if (!it || typeof it.x !== "number" || typeof it.y !== "number") continue;
-        const iw = it.w || 120, ih = it.h || 60;
-        if (x < it.x + iw + pad && x + w + pad > it.x && y < it.y + ih + pad && y + h + pad > it.y) return true;
-      }
-      return false;
+    const view = {
+      x1: -panX / zoom, y1: -panY / zoom,
+      x2: ((canvasSize.w || 900) - panX) / zoom, y2: ((canvasSize.h || 600) - panY) / zoom
+    };
+    const occupied = [];
+    for (const it of items) {
+      try { occupied.push(itemBounds(it)); } catch (_) { /* skip an unreadable shape */ }
     }
-    const offsets = [[0,0],[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1],[2,0],[0,2],[-2,0],[0,-2],[2,1],[1,2],[2,2]];
-    for (const [ox, oy] of offsets) {
-      const tx = Math.max(24, Math.round(cx + ox * (w + 24)));
-      const ty = Math.max(24, Math.round(cy + oy * (h + 24)));
-      if (!overlaps(tx, ty)) return { x: tx, y: ty };
-    }
-    return { x: Math.max(24, Math.round(cx + 24 * (items.length % 6))), y: Math.max(24, Math.round(cy + 24 * (items.length % 6))) };
+    const selected = items.find(i => i.id === selectedId);
+    const near = selected ? itemBounds(selected) : null;
+    const spot = FreeSpot.find({ w, h, occupied, view, near });
+    if (!spot.inView) setTimeout(() => fitBoardToView(false), 0);
+    return { x: spot.x, y: spot.y };
   }
   function addVoiceTask(text) {
     const clean = String(text || "").trim();
@@ -5663,6 +5685,12 @@
     if (usedMode === "quick_note") {
       addVoiceNote(clean);
       showStatus("\uD83D\uDCDD " + tag + 'Note: "' + clean.slice(0, 48) + '"', false, 3500);
+      return;
+    }
+    const colorAsked = window.VoiceColor ? window.VoiceColor.parse(clean) : { text: clean, color: null };
+    if (colorAsked.color && !colorAsked.text) {
+      const done = setBorderColorByVoice(selectedId, colorAsked.color);
+      showStatus("\uD83C\uDFA4 " + tag + (done ? "Border is now " + colorAsked.color : "Tap a box first, then say the colour"), false, 4000);
       return;
     }
     const cmd = parseVoiceCommand(clean);
@@ -5832,8 +5860,11 @@
     }
   }
 
-  async function startWhisperRecording(targetMode) {
+  // typing: set only by voice typing. The words then go to typing.onText() instead of being run as a command.
+  async function startWhisperRecording(targetMode, typing) {
+    const report = typing ? (text) => typing.onMessage(text) : showStatus;
     if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (typing) { typing.onEnd(lanHttpsTip()); return; }
       showStatus(lanHttpsTip(), false, 7000);
       if (voiceCmdInput) { try { voiceCmdInput.focus(); } catch (_) {} }
       return;
@@ -5842,9 +5873,11 @@
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
     } catch (err) {
+      if (typing) { typing.onEnd("The microphone is blocked or was not found."); return; }
       showStatus("Microphone blocked or unavailable. Use HTTPS or the Dictation bar.", false, 6000);
       return;
     }
+    if (typing && typing.isStopped()) { stream.getTracks().forEach(t => t.stop()); typing.onEnd(); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
     const audioCtx = new AC();
     const source = audioCtx.createMediaStreamSource(stream);
@@ -5868,10 +5901,12 @@
       const sr = audioCtx.sampleRate || 48000;
       try { audioCtx.close(); } catch (_) {}
       if (!shouldTranscribe || chunks.length === 0) {
+        if (typing) { typing.onEnd(); return; }
         if (!voiceStatus.hidden && voiceStatus.classList.contains("listening")) voiceStatus.hidden = true;
         return;
       }
-      showStatus("\u23F3 Transcribing (Whisper)\u2026", true, 0);
+      report("\u23F3 Transcribing (Whisper)\u2026", true, 0);
+      let typingProblem = "";
       try {
         const wavBlob = encodeWav16kMono(chunks, sr);
         const res = await fetch("/api/transcribe", {
@@ -5881,16 +5916,22 @@
         });
         const data = await res.json();
         if (!res.ok || !data || !data.ok) {
-          showStatus("Whisper error: " + ((data && data.error) || ("HTTP " + res.status)), false, 5000);
+          typingProblem = "Whisper error: " + ((data && data.error) || ("HTTP " + res.status));
+          report(typingProblem, false, 5000);
           return;
         }
         if (!data.text) {
-          showStatus("No speech detected (Whisper)", false, 3000);
+          typingProblem = "No speech detected (Whisper)";
+          report(typingProblem, false, 3000);
           return;
         }
+        if (typing) { typing.onText(data.text); return; }
         await executeVoiceTranscript(data.text, targetMode, "Whisper " + (data.ms ? data.ms + "ms" : ""));
       } catch (e) {
-        showStatus("Whisper transcription failed (server offline?)", false, 4500);
+        typingProblem = "Whisper transcription failed (server offline?)";
+        report(typingProblem, false, 4500);
+      } finally {
+        if (typing) typing.onEnd(typingProblem);
       }
     };
 
@@ -5916,11 +5957,12 @@
 
     source.connect(processor);
     processor.connect(audioCtx.destination);
-    const maxTimer = setTimeout(() => finalize(true), 12000);
+    const maxTimer = setTimeout(() => finalize(true), typing ? 60000 : 12000); // commands are short, dictated text can be longer
 
     wRec = { stop: finalize };
     listening = true;
     voiceMode = targetMode;
+    if (typing) return; // voice typing shows its own button
     if (targetMode === "quick_note" && quickCaptureBtn) {
       quickCaptureBtn.classList.add("recording");
       showStatus("\uD83D\uDD34 Recording note (Whisper)\u2026 tap again to stop", true, 0);
@@ -5938,6 +5980,7 @@
 
   function toggleVoice(captureMode) {
     const targetMode = captureMode === "quick_note" ? "quick_note" : "command";
+    if (voiceTyping) voiceTyping.stop(); // only one feature can use the microphone at a time
     if (listening) {
       const wasSame = voiceMode === targetMode;
       // If Whisper is recording and same button pressed, stop & transcribe immediately!
@@ -6002,6 +6045,48 @@
         showStatus("Listening (en-IN)\u2026 say a command or page name", true, 0);
       }
     } catch (_) { showStatus("Could not start voice", false); }
+  }
+
+  // ---------- Voice typing: speak into any text box (js/voice-typing.js) ----------
+  const itemExists = id => (items.some(i => i.id === id) ? id : null);
+  const isOpen = id => document.getElementById(id).classList.contains("open");
+  if (window.VoiceTyping) {
+    voiceTyping = window.VoiceTyping.start({
+      // For each text box: what it is editing now, or null when it is closed.
+      fields: {
+        inlineEditor: () => (inlineEdit ? itemExists(inlineEdit.id) : null),
+        mainLabelInput: () => itemExists(selectedId),
+        fsLabelInput: () => itemExists(selectedId),
+        sdLabel: () => (isOpen("shapeDetailBackdrop") ? sdItemId : null),
+        sdNotes: () => (isOpen("shapeDetailBackdrop") ? sdItemId : null),
+        notesModalInput: () => (isOpen("notesModalBackdrop") ? document.getElementById("notesModalBackdrop").dataset.itemId : null),
+        gb10NotesEdit: () => (document.getElementById("gb10NotesEdit").hidden ? null : document.getElementById("gb10NotesPath").textContent)
+      },
+      whisper: {
+        isOn: () => useWhisperEngine && whisperInfo.available,
+        start: typing => startWhisperRecording("typing", typing),
+        stop: cancel => { if (wRec && voiceMode === "typing") stopListening({ cancel }); }
+      },
+      // "Change the color to green" colours the border of the box being edited. Notes boxes have no border, so there it is typed.
+      takeCommand: (fieldId, itemId, spoken) => {
+        if (!window.VoiceColor || !["inlineEditor", "mainLabelInput", "fsLabelInput", "sdLabel"].includes(fieldId)) return { text: spoken };
+        const asked = window.VoiceColor.parse(spoken);
+        if (!asked.color || !setBorderColorByVoice(itemId, asked.color)) return { text: spoken };
+        return { text: asked.text, message: "Border is now " + asked.color + "." };
+      },
+      stopVoiceCommands: () => { if (listening) { stopListening({ cancel: true }); voiceStatus.hidden = true; } },
+      // The user tapped away while the last words were still being recognised: add them to the label they were meant for.
+      onLateText: (fieldId, itemId, text) => {
+        if (!["inlineEditor", "mainLabelInput", "fsLabelInput"].includes(fieldId)) return; // a closed window was saved or cancelled
+        const it = items.find(i => i.id === itemId);
+        if (!it) return;
+        pushHistory(items);
+        it.label = (it.label || "") + window.VoiceTyping.pieceToInsert(it.label || "", text, "", true);
+        saveLocal();
+        syncUI();
+        renderBoard();
+      }
+    });
   }
 
   // ---------- Compact Command / Dictation Input Bar (Wispr Flow / Gboard) ----------
