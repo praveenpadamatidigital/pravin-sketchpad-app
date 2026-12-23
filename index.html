@@ -808,6 +808,7 @@
 <script src="js/voice-commands.js"></script>
 <script src="js/voice-color.js"></script>
 <script src="js/free-spot.js"></script>
+<script src="js/pick-shape.js"></script>
 <script src="js/touch-guard.js"></script>
 <script src="js/open-view.js"></script>
 <script src="js/voice-shapes.js"></script>
@@ -2487,37 +2488,26 @@
       const t = hitText(x, y);
       if (t) return t;
     }
-    for (let i = items.length - 1; i >= 0; i--) {
-      const it = items[i];
-      if (it.kind === "sticky" && x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h) return it;
-      if (it.kind === "box") {
-        if (shapeOf(it) === "group") { if (onShapeBorder(it, x, y)) return it; }
-        else if (pointInShape(it, x, y)) return it;
-      }
-      if (it.kind === "text" && x >= it.x - 12 && x <= it.x + 160 && y >= it.y - 22 && y <= it.y + 14) return it;
-    }
-    return null;
+    // innermost shape first, so a box inside a box can be picked (js/pick-shape.js)
+    return PickShape.smallest(items, it => {
+      if (it.kind === "sticky") return x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h;
+      if (it.kind === "box") return shapeOf(it) === "group" ? onShapeBorder(it, x, y) : pointInShape(it, x, y);
+      return it.kind === "text" && x >= it.x - 12 && x <= it.x + 160 && y >= it.y - 22 && y <= it.y + 14;
+    });
   }
   function hitSelectable(x, y) {
-    // labels first (measured bounds, incl. dragged-out shape labels and arrow labels), then boxes / stickies, then arrows / free strokes
+    // labels first (measured bounds, incl. dragged-out shape labels and arrow labels), then text, then arrows / free strokes, then boxes / stickies
     const lab = hitLabel(x, y);
     if (lab && lab.kind !== "box" || (lab && lab.kind === "box" && (lab.labelOffsetX || lab.labelOffsetY))) { if (lab.kind !== "sticky") return lab; }
-    const base = hitTest(x, y, true);
-    if (base) return base;
-    const tol = 14 / zoom;
-    for (let i = items.length - 1; i >= 0; i--) {
-      const it = items[i];
-      if (it.kind === "arrow" && distToArrow(it, x, y) <= tol) return it;
-    }
-    for (let i = items.length - 1; i >= 0; i--) {
-      const it = items[i];
-      if (it.kind === "stroke") {
-        for (let k = 1; k < it.points.length; k++) {
-          if (pointToSegDist(x, y, it.points[k-1].x, it.points[k-1].y, it.points[k].x, it.points[k].y) <= tol) return it;
-        }
-      }
-    }
-    return null;
+    const text = hitText(x, y);
+    if (text) return text;
+    const line = PickShape.nearestLine(items, 14 / zoom, it => {
+      if (it.kind === "arrow") return distToArrow(it, x, y);
+      let d = Infinity;
+      for (let k = 1; k < it.points.length; k++) d = Math.min(d, pointToSegDist(x, y, it.points[k-1].x, it.points[k-1].y, it.points[k].x, it.points[k].y));
+      return d;
+    });
+    return line || hitTest(x, y);
   }
   function itemBounds(it) {
     if (it.kind === "box" || it.kind === "sticky") return { x1: it.x, y1: it.y, x2: it.x + it.w, y2: it.y + it.h };
@@ -3297,7 +3287,9 @@
     if (mode !== "erase" && mode !== "move" && selectedId) {
       const sel = items.find(i => i.id === selectedId);
       const hitSel = hitSelectable(pt.x, pt.y);
-      if (sel && hitSel && hitSel.id === sel.id) {
+      // a selected box that holds other shapes is moved by its border; dragging inside it draws
+      const drawInside = mode === "draw" && PickShape.holdsOthers(sel, items) && !onShapeBorder(sel, pt.x, pt.y);
+      if (sel && hitSel && hitSel.id === sel.id && !drawInside) {
         pushHistory(items);
         const a = itemAnchor(sel);
         dragState = { id: sel.id, dx: pt.x - a.x, dy: pt.y - a.y, last: { x: pt.x, y: pt.y }, moved: false };
