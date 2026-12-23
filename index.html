@@ -1866,6 +1866,25 @@
     }
     c.restore();
   }
+  // The shapes the tutor is talking about (js/tour.js): an orange frame around each.
+  let tourIds = [];
+  function drawTourHighlight(c) {
+    const pulse = 0.55 + 0.45 * Math.abs(Math.sin(performance.now() / 450)), gap = 8 / zoom;
+    c.save();
+    for (const it of items.filter(i => tourIds.includes(i.id))) {
+      const r = itemBounds(it);
+      c.beginPath();
+      c.roundRect(r.x1 - gap, r.y1 - gap, r.x2 - r.x1 + 2 * gap, r.y2 - r.y1 + 2 * gap, 10 / zoom);
+      c.fillStyle = "rgba(224, 123, 16, 0.14)";
+      c.fill();
+      c.globalAlpha = pulse;
+      c.strokeStyle = "#E07B10";
+      c.lineWidth = 4 / zoom;
+      c.stroke();
+      c.globalAlpha = 1;
+    }
+    c.restore();
+  }
   // A command that still needs a box: { resume(name), until }. The next words can be just the number or name.
   let waitingCommand = null;
   function askWhichBox(resume) {
@@ -2781,7 +2800,7 @@
       c.lineJoin = "round";
       c.stroke();
     }
-    if (!target) { drawResizeHandles(c, accent); drawCurveHandle(c); drawArrowEndpoints(c, accent); if (flash) drawFlash(c); if (numbersShown) drawNumbers(c); }
+    if (!target) { drawResizeHandles(c, accent); drawCurveHandle(c); drawArrowEndpoints(c, accent); if (flash) drawFlash(c); if (tourIds.length) drawTourHighlight(c); if (numbersShown) drawNumbers(c); }
     c.restore();
     if (!target) { updateCtxMenu(); if (inlineEdit) positionInlineEditor(); }
   }
@@ -5122,6 +5141,43 @@
       return b && b.x2 * zoom + panX > 0 && b.x1 * zoom + panX < canvasSize.w && b.y2 * zoom + panY > 0 && b.y1 * zoom + panY < canvasSize.h;
     })
   };
+  // For js/tour.js, the tutor. It only looks: nothing on the board changes.
+  let tourPulse = null;
+  function showZoom() {
+    const pct = document.getElementById("zoomResetBtn");
+    if (pct) pct.textContent = Math.round(zoom * 100) + "%";
+    applyGridTransform();
+    renderBoard();
+  }
+  window.__sketchpadTour = {
+    items: () => items,
+    pageId: () => pages[activePageIndex].id,
+    pageName: () => pages[activePageIndex].name,
+    saveView: () => ({ zoom, panX, panY }),
+    restoreView: v => { zoom = v.zoom; panX = v.panX; panY = v.panY; showZoom(); },
+    closeMenu: () => {
+      const menu = document.getElementById("menuBtn");
+      if (document.documentElement.classList.contains("phone") && document.querySelector(".menu-panel:not([hidden])") && menu) menu.click();
+    },
+    // Lights the shapes up and brings them to the middle of the part of the board that the tutor bar does not cover.
+    highlight: (ids, covered) => {
+      tourIds = ids || [];
+      clearInterval(tourPulse);
+      if (!tourIds.length) { renderBoard(); return; }
+      tourPulse = setInterval(() => renderBoard(), 120);
+      const found = items.filter(i => tourIds.includes(i.id)).map(itemBounds);
+      if (!found.length) return;
+      const x1 = Math.min(...found.map(b => b.x1)), y1 = Math.min(...found.map(b => b.y1));
+      const x2 = Math.max(...found.map(b => b.x2)), y2 = Math.max(...found.map(b => b.y2));
+      const rect = canvas.getBoundingClientRect();
+      const bottom = Math.min(rect.bottom, window.innerHeight - (covered || 0) - 16);
+      const top = Math.max(rect.top, 0) - rect.top, h = Math.max(120, bottom - rect.top - top), w = canvasSize.w;
+      zoom = Math.max(0.35, Math.min(1.15, (w - 40) / Math.max(40, x2 - x1), (h - 40) / Math.max(40, y2 - y1)));
+      panX = w / 2 - (x1 + x2) / 2 * zoom;
+      panY = top + h / 2 - (y1 + y2) / 2 * zoom;
+      showZoom();
+    }
+  };
   const zoomFitBtn = document.getElementById("zoomFitBtn");
   if (zoomFitBtn) zoomFitBtn.addEventListener("click", () => fitBoardToView(false));
   // Re-fit after initial load & whenever a bot board arrives on small screens
@@ -6684,5 +6740,7 @@
 </script>
 <script src="js/reminder-card.js"></script>
 <script src="js/board-layout.js"></script>
+<script src="js/tour-script.js"></script>
+<script src="js/tour.js"></script>
 </body>
 </html>
