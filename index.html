@@ -339,6 +339,9 @@
   }
   .shapes-pop button svg { width: 34px; height: 24px; }
   .shapes-pop .shapes-title { grid-column: 1 / -1; font-size: 11px; font-weight: 700; color: var(--text-secondary); }
+  .shapes-pop:not(.uml-open) .uml-only { display: none; }
+  .shapes-pop.uml-open #umlFolderBtn { border-color: var(--accent, #2563eb); }
+  .shapes-pop .shapes-title.uml-only { max-width: 270px; }
   .ctx-row.wrap { flex-wrap: wrap; }
   /* Selected shape: violet microphone = commands. The blue microphone beside an open box types (js/voice-typing.js). */
   /* The one microphone for commands: always on screen, beside the quick tools button (js: #micDock). */
@@ -707,6 +710,14 @@
     <button type="button" data-shape="ellipse"><svg viewBox="0 0 40 28"><ellipse cx="20" cy="14" rx="16" ry="11" fill="none" stroke="currentColor" stroke-width="2"/></svg>Circle</button>
     <button type="button" data-shape="queue"><svg viewBox="0 0 40 28"><path d="M9,5 h22 a5,9 0 0 1 0,18 h-22 a5,9 0 0 1 0,-18 z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9,5 a5,9 0 0 0 0,18" fill="none" stroke="currentColor" stroke-width="2"/></svg>Queue/Bus</button>
     <button type="button" data-shape="group"><svg viewBox="0 0 40 28"><rect x="3" y="3" width="34" height="22" rx="3" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="4 3"/></svg>VPC/Group</button>
+    <button type="button" id="umlFolderBtn" aria-expanded="false" title="UML shapes for sequence diagrams"><svg viewBox="0 0 40 28" fill="none" stroke="currentColor" stroke-width="2"><path d="M4,6 h11 l4,4 h17 v14 h-32 z"/></svg>UML</button>
+    <span class="shapes-title uml-only">UML: messages are ordinary arrows (select one, then Dashed for a return)</span>
+    <button type="button" class="uml-only" data-uml="actor"><svg viewBox="0 0 40 28" fill="none" stroke="currentColor" stroke-width="2"><circle cx="20" cy="6" r="4"/><path d="M20,10 v8 M12,13 h16 M14,26 l6,-8 l6,8"/></svg>Actor</button>
+    <button type="button" class="uml-only" data-uml="lifeline"><svg viewBox="0 0 40 28" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="2" width="24" height="9"/><path d="M20,11 v16" stroke-dasharray="3 3"/></svg>Lifeline</button>
+    <button type="button" class="uml-only" data-uml="activation"><svg viewBox="0 0 40 28" fill="none" stroke="currentColor" stroke-width="2"><path d="M20,1 v26" stroke-dasharray="3 3"/><rect x="16" y="7" width="8" height="14" fill="currentColor"/></svg>Activation</button>
+    <button type="button" class="uml-only" data-uml="frame"><svg viewBox="0 0 40 28" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="34" height="22"/><path d="M3,11 h11 l3,-3 v-5"/></svg>Loop/Alt</button>
+    <button type="button" class="uml-only" data-uml="component"><svg viewBox="0 0 40 28" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="4" width="28" height="20"/><rect x="4" y="8" width="10" height="4"/><rect x="4" y="16" width="10" height="4"/></svg>Component</button>
+    <button type="button" class="uml-only" data-uml="note"><svg viewBox="0 0 40 28" fill="none" stroke="currentColor" stroke-width="2"><path d="M7,4 h19 l7,7 v13 h-26 z M26,4 v7 h7"/></svg>Note</button>
   </div>
 
   <button type="button" class="qt-fab" id="qtFab" aria-label="Quick tools" title="Quick tools">🧰</button>
@@ -809,6 +820,7 @@
 <script src="js/voice-color.js"></script>
 <script src="js/free-spot.js"></script>
 <script src="js/pick-shape.js"></script>
+<script src="js/uml-shapes.js"></script>
 <script src="js/touch-guard.js"></script>
 <script src="js/open-view.js"></script>
 <script src="js/voice-shapes.js"></script>
@@ -2262,6 +2274,7 @@
     }
   }
   function pointInShape(it, px, py) {
+    if (it.uml) return UmlShapes.hit(it, px, py, 14 / zoom);
     const shape = shapeOf(it);
     const x = it.x, y = it.y, w = it.w, h = it.h;
     const cx = x + w / 2, cy = y + h / 2;
@@ -2284,6 +2297,7 @@
 
   // ---------- Labels ----------
   function labelCenter(it) {
+    if (it.uml) return UmlShapes.labelCenter(it);
     const ox = it.labelOffsetX || 0, oy = it.labelOffsetY || 0;
     if (it.kind === "box" || it.kind === "sticky") {
       if (it.kind === "box" && shapeOf(it) === "group") return { x: it.x + 10 + ox, y: it.y + 16 + oy, align: "left" };
@@ -2322,6 +2336,7 @@
       const it = items[i];
       if (it.kind !== "box" && it.kind !== "sticky" && it.kind !== "arrow" && it.kind !== "text") continue;
       if (it.kind === "arrow" && !(it.label && it.label.trim()) && it.id !== selectedId) continue;
+      if (it.uml === "activation" && !(it.label || "").trim()) continue; // a bare bar has no name to tap
       const b = labelBounds(it);
       if (!b) continue;
       if (x >= b.x1 && x <= b.x2 && y >= b.y1 && y <= b.y2) {
@@ -2468,6 +2483,7 @@
   }
   function hitsItemForErase(item, x, y) {
     const pad = 16;
+    if (item.uml) return UmlShapes.hit(item, x, y, 10);
     if (item.kind === "box") return x >= item.x - 6 && x <= item.x + item.w + 6 && y >= item.y - 6 && y <= item.y + item.h + 6;
     if (item.kind === "sticky") return x >= item.x - 6 && x <= item.x + item.w + 6 && y >= item.y - 6 && y <= item.y + item.h + 6;
     if (item.kind === "text") return x >= item.x - 14 && x <= item.x + 170 && y >= item.y - 22 && y <= item.y + 18;
@@ -2491,7 +2507,7 @@
     // innermost shape first, so a box inside a box can be picked (js/pick-shape.js)
     return PickShape.smallest(items, it => {
       if (it.kind === "sticky") return x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h;
-      if (it.kind === "box") return shapeOf(it) === "group" ? onShapeBorder(it, x, y) : pointInShape(it, x, y);
+      if (it.kind === "box") return shapeOf(it) === "group" && !it.uml ? onShapeBorder(it, x, y) : pointInShape(it, x, y);
       return it.kind === "text" && x >= it.x - 12 && x <= it.x + 160 && y >= it.y - 22 && y <= it.y + 14;
     });
   }
@@ -2657,6 +2673,15 @@
       if (item.kind === "box") {
         if (isIconItem(item)) {
           drawIconItem(c, item, isSel, accent, !!target);
+          continue;
+        }
+        if (item.uml) { // UML shapes draw themselves (js/uml-shapes.js)
+          UmlShapes.draw(c, item, {
+            stroke: isSel && item.id !== colorPreviewId ? accent : borderColorOf(item),
+            fill: FILL_COLORS[item.fillColor] || null, panel: isSel ? accentTint : bgElev,
+            text: textColorOf(item), hint: textTert, width: isSel ? 2.6 : 1.9,
+            editing: !!(inlineEdit && inlineEdit.id === item.id), wrap: wrapText,
+          });
           continue;
         }
         const shape = shapeOf(item);
@@ -3593,7 +3618,7 @@
         renderBoard();
         return;
       }
-      const boxCount = items.filter(i => i.kind === "box" && shapeOf(i) !== "group").length;
+      const boxCount = items.filter(i => i.kind === "box" && shapeOf(i) !== "group" && !i.uml).length;
       const created = classifyStroke(pts, autoSnap, autoNumber ? boxCount + 1 : null, penColor);
       pushHistory(items);
       // a box drawn AROUND smaller shapes goes to the back; one drawn inside a box stays in front
@@ -4585,12 +4610,48 @@
   }
   shapesPop.querySelectorAll("[data-shape]").forEach(b => b.addEventListener("click", () => { b.blur(); insertShape(b.dataset.shape); }));
 
+  // ---------- UML shapes: a folder inside the Shapes menu ----------
+  const umlFolder = document.getElementById("umlFolderBtn");
+  umlFolder.addEventListener("click", () => {
+    umlFolder.blur();
+    const open = shapesPop.classList.toggle("uml-open");
+    umlFolder.setAttribute("aria-expanded", String(open));
+    positionShapesPop();
+  });
+  function insertUml(uml) {
+    const d = UmlShapes.SIZES[uml];
+    const cx = (canvasSize.w / 2 - panX) / zoom, cy = (canvasSize.h / 2 - panY) / zoom;
+    // the next participant goes to the right of the ones already there; other shapes step aside a little
+    const participant = uml === "lifeline" || uml === "actor";
+    const x = cx - d.w / 2, y = cy - d.h / 2;
+    let off = 0;
+    const clash = () => items.some(i => participant
+      ? (i.uml === "lifeline" || i.uml === "actor") && x + off < i.x + i.w + 20 && x + off + d.w + 20 > i.x && Math.abs(i.y - y) < d.h
+      : i.uml === uml && Math.abs(i.x - (x + off)) < 12 && Math.abs(i.y - (y + off)) < 12);
+    while (clash() && off < 2000) off += participant ? 30 : 28;
+    pushHistory(items);
+    const frame = uml === "frame";
+    const it = makeShape(frame ? "group" : "rect", x + off, participant ? y : y + off, d.w, d.h, null, penColor);
+    it.uml = uml;
+    it.stepNum = null;
+    if (frame) { it.label = "loop"; items.unshift(it); } else items.push(it);
+    selectedId = it.id;
+    shapesPop.classList.remove("open");
+    if (mode === "erase") mode = "draw";
+    saveLocal();
+    syncUI();
+    renderBoard();
+    if (uml !== "activation") openInlineEdit(it.id);
+  }
+  shapesPop.querySelectorAll("[data-uml]").forEach(b => b.addEventListener("click", () => { b.blur(); insertUml(b.dataset.uml); }));
+
   document.querySelectorAll("#ctxShapeRow [data-conv]").forEach(b => {
     b.addEventListener("click", () => {
       const sel = items.find(it => it.id === selectedId);
       if (!sel || sel.kind !== "box") return;
       pushHistory(items);
       const wasGroup = shapeOf(sel) === "group";
+      delete sel.uml; // converting a UML shape makes it an ordinary one
       sel.shape = b.dataset.conv;
       if (sel.shape === "group") sel.stepNum = null;
       else if (wasGroup && autoNumber && (sel.stepNum === null || sel.stepNum === undefined)) {
