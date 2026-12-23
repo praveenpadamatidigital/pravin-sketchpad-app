@@ -628,6 +628,7 @@
       </div>
       <div class="fs-pill right">
         <button type="button" class="btn" id="fsTplBtn">Template</button>
+        <button type="button" class="btn" id="fsFitBtn" title="Show the whole drawing">Fit</button>
         <button type="button" class="btn" id="fsUndoBtn">Undo</button>
         <button type="button" class="btn" id="fsClearBtn">Clear</button>
         <button type="button" class="btn primary" id="fsExitBtn">Exit</button>
@@ -711,6 +712,7 @@
   <button type="button" class="qt-fab" id="qtFab" aria-label="Quick tools" title="Quick tools">🧰</button>
   <div class="qt-panel" id="qtPanel" aria-label="Quick tools">
     <div class="qt-row"><span class="qt-label">Tool</span>
+      <button type="button" class="btn" data-qtmode="pan">Pan</button>
       <button type="button" class="btn" data-qtmode="draw">Draw</button>
       <button type="button" class="btn" data-qtmode="text">Text</button>
       <button type="button" class="btn" data-qtmode="sticky">Sticky</button>
@@ -806,6 +808,8 @@
 <script src="js/voice-commands.js"></script>
 <script src="js/voice-color.js"></script>
 <script src="js/free-spot.js"></script>
+<script src="js/touch-guard.js"></script>
+<script src="js/open-view.js"></script>
 <script src="js/voice-shapes.js"></script>
 <script src="js/voice-words.js"></script>
 <script src="js/voice-heard.js"></script>
@@ -1695,9 +1699,10 @@
   };
   const STORAGE_KEY = "mobile_arch_sketchpad_v1";
   const MIN_ZOOM = 0.5, MAX_ZOOM = 2.5;
+  const PINCH_MIN_ZOOM = 0.2; // same as the smallest "Fit", so a pinch on a fitted board does not jump to 50%
   const STICKY_PLACEHOLDER = "Constraint / NFR";
 
-  let mode = "draw";
+  let mode = TouchGuard.startMode(); // "pan" on a phone, so one finger moves the board; "draw" with a mouse
   let penColor = "ink";
   let autoSnap = true;
   let autoNumber = true;
@@ -3165,6 +3170,8 @@
   function beginGesture() {
     // cancel any in-progress single-finger action so no accidental stroke is drawn
     if (activeStroke) { activeStroke = null; }
+    // the first finger may have brushed the board and lifted just before the pinch: take that line back
+    if (TouchGuard.wasPinchStart(performance.now()) && history.length) { items = history.pop(); selectedId = null; saveLocal(); syncUI(); }
     if (erasing) { erasing = false; }
     if (dragState) { dragState = null; saveLocal(); }
     if (resizeState) { resizeState = null; saveLocal(); }
@@ -3185,7 +3192,7 @@
   function updateGesture() {
     if (!gesture || pointers.size < 2) return;
     const info = twoPointerInfo();
-    const nz = clampZoom(gesture.startZoom * (info.dist / gesture.startDist));
+    const nz = Math.max(PINCH_MIN_ZOOM, Math.min(MAX_ZOOM, gesture.startZoom * (info.dist / gesture.startDist)));
     // world point that was under the starting midpoint
     const wx = (gesture.startMid.x - gesture.startPanX) / gesture.startZoom;
     const wy = (gesture.startMid.y - gesture.startPanY) / gesture.startZoom;
@@ -3230,12 +3237,20 @@
       return;
     }
     if (blockUntilRelease) return;
+    // a finger beside the board makes this a zoom attempt, not a drawing
+    if (e.pointerType === "touch" && mode === "draw" && TouchGuard.otherFingers()) { blockUntilRelease = true; return; }
 
     drawPointerId = e.pointerId;
     const pt = getPt(e);
     startPoint = pt;
     downInfo = { t: performance.now(), label: null, s: getScreenPt(e) };
     if (inlineEdit) commitInlineEdit();
+
+    // Pan with a finger always moves the view, never a line's end or curve; a tap selects (see onPointerUp)
+    if (mode === "pan" && e.pointerType === "touch") {
+      canvasPanDrag = { sx: downInfo.s.x, sy: downInfo.s.y, px: panX, py: panY, tap: pt };
+      return;
+    }
 
     if (mode !== "erase") {
       const ch = hitCurveHandle(getScreenPt(e));
@@ -3371,6 +3386,10 @@
 
     if (canvasPanDrag) {
       const sp = getScreenPt(e);
+      if (canvasPanDrag.tap) {
+        if (Math.hypot(sp.x - canvasPanDrag.sx, sp.y - canvasPanDrag.sy) <= 8) return; // still a tap
+        canvasPanDrag.tap = null;
+      }
       panX = canvasPanDrag.px + (sp.x - canvasPanDrag.sx);
       panY = canvasPanDrag.py + (sp.y - canvasPanDrag.sy);
       scheduleRender();
@@ -3497,7 +3516,16 @@
       if (pointers.size === 0) blockUntilRelease = false;
       return;
     }
-    if (canvasPanDrag) { canvasPanDrag = null; }
+    if (canvasPanDrag) {
+      const tap = e.type === "pointerup" ? canvasPanDrag.tap : null;
+      canvasPanDrag = null;
+      if (tap) {
+        // a tap in Pan mode selects the shape; pendingPress below also handles the double tap for details
+        const hit = hitSelectable(tap.x, tap.y);
+        if (hit) pendingPress = { id: hit.id, wasSelected: selectedId === hit.id, longPressed: false };
+        else { selectedId = null; popupEditing = false; syncUI(); renderBoard(); }
+      }
+    }
     if (drawPointerId !== null && e.pointerId !== drawPointerId) return;
     drawPointerId = null;
 
@@ -3584,6 +3612,7 @@
       );
       if (surroundsExisting) items.unshift(created);
       else items.push(created);
+      if (e.pointerType === "touch") TouchGuard.strokeDrawn(performance.now() - downInfo.t, performance.now());
       const merged = autoSnap ? tryMergeDashes(created, pts) : null;
       const result = merged || created;
       selectedId = result.kind === "box" && shapeOf(result) !== "group" ? result.id : null;
@@ -3594,7 +3623,13 @@
     }
   }
   canvas.addEventListener("pointerup", onPointerUp);
-  canvas.addEventListener("pointercancel", onPointerUp);
+  canvas.addEventListener("pointercancel", e => {
+    activeStroke = null; // the phone took the touch over (its own gesture or a call): nothing was drawn on purpose
+    onPointerUp(e);
+  });
+  TouchGuard.watch(canvas, () => {
+    if (activeStroke) { activeStroke = null; blockUntilRelease = true; scheduleRender(); }
+  });
   // trackpad / wheel zoom on desktop browsers
   // /* PREVENT_BROWSER_CTRL_WHEEL_ZOOM */ Keep Ctrl+wheel strictly inside Sketchpad zoom; never trigger Chrome browser zoom
   window.addEventListener("wheel", e => {
@@ -4994,29 +5029,47 @@
     if (!items || !items.length) return;
     if (typeof updateCanvasSize === "function") updateCanvasSize();
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    const shapes = [];
     for (const it of items) {
       if (!it || typeof it !== "object") continue;
       try {
         const b = itemBounds(it);
         if (b && isFinite(b.x1) && isFinite(b.x2)) {
-          x1 = Math.min(x1, b.x1); y1 = Math.min(y1, b.y1);
-          x2 = Math.max(x2, b.x2); y2 = Math.max(y2, b.y2);
+          shapes.push({ x1: b.x1, y1: b.y1, x2: b.x2, y2: b.y2, hasText: !!it.label });
         }
       } catch (_) {}
+    }
+    for (const b of OpenView.mainPart(shapes)) {
+      x1 = Math.min(x1, b.x1); y1 = Math.min(y1, b.y1);
+      x2 = Math.max(x2, b.x2); y2 = Math.max(y2, b.y2);
     }
     if (!isFinite(x1) || !isFinite(x2) || canvasSize.w < 50 || canvasSize.h < 50) return;
     const bw = Math.max(40, x2 - x1), bh = Math.max(40, y2 - y1);
     const fitsAt100 = (x1 >= 0 && y1 >= 0 && x2 <= canvasSize.w && y2 <= canvasSize.h);
     if (onlyIfOverflow && fitsAt100) return;
     const pad = 20;
-    const scale = Math.min(1, (canvasSize.w - pad * 2) / bw, (canvasSize.h - pad * 2) / bh);
+    // room for the buttons that float over the top of the board
+    const top = focusMode ? document.querySelector(".fs-bar").offsetHeight : document.documentElement.classList.contains("board-only") ? 44 : 0;
+    const scale = Math.min(1, (canvasSize.w - pad * 2) / bw, (canvasSize.h - top - pad * 2) / bh);
     zoom = Math.max(0.2, Math.min(1.5, scale));
     panX = (canvasSize.w - bw * zoom) / 2 - x1 * zoom;
-    panY = (canvasSize.h - bh * zoom) / 2 - y1 * zoom;
+    panY = top + (canvasSize.h - top - bh * zoom) / 2 - y1 * zoom;
+    // a page that opens on a phone (not the Fit button) starts at a readable size
+    const opening = onlyIfOverflow && document.documentElement.classList.contains("phone") ? OpenView.find({ shapes, top, fit: scale }) : null;
+    if (opening) { zoom = opening.zoom; panX = opening.panX; panY = opening.panY; }
     const pctEl = document.getElementById("zoomResetBtn");
     if (pctEl) pctEl.textContent = Math.round(zoom * 100) + "%";
     renderBoard();
   }
+  // For js/board-layout.js, which looks after the view when the board changes size.
+  window.__sketchpadView = {
+    open: () => fitBoardToView(true),
+    fit: () => fitBoardToView(false),
+    nothingVisible: () => items.length > 0 && !items.some(it => {
+      const b = itemBounds(it);
+      return b && b.x2 * zoom + panX > 0 && b.x1 * zoom + panX < canvasSize.w && b.y2 * zoom + panY > 0 && b.y1 * zoom + panY < canvasSize.h;
+    })
+  };
   const zoomFitBtn = document.getElementById("zoomFitBtn");
   if (zoomFitBtn) zoomFitBtn.addEventListener("click", () => fitBoardToView(false));
   // Re-fit after initial load & whenever a bot board arrives on small screens
@@ -6578,5 +6631,6 @@
 })();
 </script>
 <script src="js/reminder-card.js"></script>
+<script src="js/board-layout.js"></script>
 </body>
 </html>
