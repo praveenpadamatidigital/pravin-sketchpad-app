@@ -2648,7 +2648,7 @@
     const textTert = cssVar("--text-tertiary");
 
     // draw stickies first so architecture boxes stay on top
-    const ordered = items.filter(i => i.kind === "sticky").concat(items.filter(i => i.kind !== "sticky"));
+    const ordered = PickShape.drawOrder(items.filter(i => i.kind === "sticky").concat(items.filter(i => i.kind !== "sticky"))); // contents in front of their box
 
     for (const item of ordered) {
       const isSel = item.id === selectedId;
@@ -3264,7 +3264,12 @@
         canvasPanDrag = { sx: sp.x, sy: sp.y, px: panX, py: panY };
         return;
       }
-      const lh = mode !== "sticky" ? hitLabel(pt.x, pt.y) : null;
+      let lh = mode !== "sticky" ? hitLabel(pt.x, pt.y) : null;
+      // an arrow or pen line crossing a box's name wins over the name, so the line can be picked
+      if (lh && (lh.kind === "box" || lh.kind === "sticky") && !lh.labelOffsetX && !lh.labelOffsetY) {
+        const under = hitSelectable(pt.x, pt.y);
+        if (under && (under.kind === "arrow" || under.kind === "stroke")) lh = null;
+      }
       if (lh && (mode === "draw" || mode === "move" || mode === "text")) {
         const sp = getScreenPt(e);
         labelPending = { id: lh.id, sx: sp.x, sy: sp.y, pt: { x: pt.x, y: pt.y }, moved: false };
@@ -3591,16 +3596,10 @@
       const boxCount = items.filter(i => i.kind === "box" && shapeOf(i) !== "group").length;
       const created = classifyStroke(pts, autoSnap, autoNumber ? boxCount + 1 : null, penColor);
       pushHistory(items);
+      // a box drawn AROUND smaller shapes goes to the back; one drawn inside a box stays in front
       const surroundsExisting = created && created.kind === "box" && !isIconItem(created) && (
         shapeOf(created) === "group" ||
-        items.some(it => {
-          if (!it || it.kind === "arrow") return false;
-          const cx = (typeof it.x === "number") ? (it.x + (it.w || 0) / 2) : null;
-          const cy = (typeof it.y === "number") ? (it.y + (it.h || 0) / 2) : null;
-          return cx !== null && cy !== null &&
-            cx >= created.x && cx <= created.x + created.w &&
-            cy >= created.y && cy <= created.y + created.h;
-        })
+        items.some(it => it && it.kind !== "arrow" && it.kind !== "stroke" && PickShape.contains(created, it))
       );
       if (surroundsExisting) items.unshift(created);
       else items.push(created);
