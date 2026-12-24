@@ -1461,6 +1461,11 @@
       await writeIndexEntries(rents);
       return jsonResponse({ ok: true, id: rid, name: rname, pages: (await pagesListPayload()).pages });
     }
+    // The guide for open models, like CLAUDE.md: read from the private data repo, never shipped with the app.
+    if (pathname === "/api/guide") {
+      var gf = await ghGetFile("OPEN-MODEL-GUIDE.md");
+      return jsonResponse({ content: gf.exists ? gf.text.replace(/^\uFEFF/, "") : "" });
+    }
     if (pathname === "/api/page-doc") {
       var dpid = safePageId(pageParam);
       if (!(await findEntry(dpid))) return jsonResponse({ ok: false, error: "unknown page" }, 404);

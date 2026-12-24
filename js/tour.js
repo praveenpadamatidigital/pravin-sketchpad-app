@@ -238,7 +238,14 @@
     const box = bar.getBoundingClientRect(), side = box.left > window.innerWidth / 3;
     board.highlight(stop.ids, { right: side ? box.left - 8 : window.innerWidth, bottom: side ? window.innerHeight : box.top - 8 });
   }
+  // The guide for open models is fetched in the background each time the chat opens, and sent with every question.
+  let guide = "", guideLoad = Promise.resolve();
+  function loadGuide() {
+    guideLoad = fetch("/api/guide").then(r => (r.ok ? r.json() : null)).then(j => { guide = (j && j.content) || ""; })
+      .catch(() => {}); // no guide, or offline: the question still goes, without it
+  }
   function openAsk(open) {
+    if (open && panel.hidden) loadGuide();
     keyRow.hidden = false;
     if (!open && talking) talking = false;
     panel.hidden = !open;
@@ -265,8 +272,11 @@
     talkState();
     const files = window.Attach.pick(q, 6000);
     try {
+      await guideLoad;
+      if (mine !== asking) return;
       const answer = await window.AskAi.ask(
-        { page: board.pageName(), box, boxes: stops.map(s => s.name), question: q, earlier: window.AskAi.log(pageId), attached: files.text },
+        { page: board.pageName(), box, boxes: stops.map(s => s.name), question: q, earlier: window.AskAi.log(pageId), attached: files.text,
+          guide: files.used.some(n => /OPEN-MODEL-GUIDE\.md$/i.test(n)) ? "" : guide }, // not twice
         partial => { if (mine !== asking) throw new Error("dropped"); words({ q, a: partial }); });
       if (mine !== asking) return;
       busy = false;
