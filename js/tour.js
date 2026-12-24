@@ -40,6 +40,10 @@
     ".tour-ask[hidden],.tour-ask [hidden]{display:none}.tour-ask{border-top:1px solid var(--border-strong);margin-top:8px}" +
     ".tour-ask :is(textarea,input,select){flex:1;min-width:0;min-height:44px;box-sizing:border-box;padding:6px 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-base);color:var(--text-primary);font:inherit;font-size:16px;line-height:1.4}" +
     ".tour-ask textarea{resize:vertical}.tour-ask .tour-row .btn{flex:0 0 auto;min-width:64px}.tour-ask a{color:var(--accent)}" +
+    ".tour-setup{margin-top:8px;padding:8px;border-radius:10px;border:2px solid #E07B10;font-size:13px;line-height:1.45}.tour-about{margin-top:4px}" +
+    // the question box and Send never scroll out of sight
+    ".tour-send{position:sticky;bottom:-8px;padding:6px 0;background:var(--bg-elevated);flex-wrap:nowrap}.tour-ask .tour-row .btn.send{min-width:88px;font-size:15px;font-weight:700;background:#E07B10;border-color:#E07B10;color:#111}" +
+    "@media (max-height:560px){.tour-bar.chatting .tour-more,.tour-bar.chatting .tour-say{min-height:0}.tour-bar.chatting .tour-more{display:none}}" +
     "body.tour-on :is(#voicePageBtn,#voiceTypingBtn,#voiceStatus,#qtFab){display:none !important}";
   document.head.appendChild(style);
 
@@ -78,19 +82,24 @@
   const askBtn = button("✨ Ask AI"), panel = el("div", "tour-ask");
   const modelRow = el("div", "tour-row"), keyRow = el("div", "tour-row"), askRow = el("div", "tour-row");
   const modelPick = el("select"), keyBtn = button("Key"), keyInput = el("input"), keySave = button("Save key");
-  const question = el("textarea"), send = button("Ask"), about = el("div", "tour-hint");
+  const question = el("textarea"), send = button("Send ➤", "Send the question (Enter)"), about = el("div", "tour-about");
+  const setup = el("div", "tour-setup"), setupTitle = el("b");
   window.AskAi.models().forEach(m => modelPick.add(new Option(m.label, m.id)));
   modelPick.value = window.AskAi.chosen().id;
   modelPick.title = "AI model";
   keyInput.type = "password";
   keyInput.autocomplete = "off";
   question.placeholder = 'Type a question, or say "ask …"';
-  question.rows = 3;
+  question.rows = 2;
   askRow.append(question, send);
   modelRow.append(modelPick, keyBtn);
   keyRow.append(keyInput, keySave);
-  panel.append(askRow, modelRow, keyRow, about);
-  panel.hidden = keyRow.hidden = about.hidden = true;
+  setup.append(setupTitle, about, keyRow);
+  panel.append(setup, modelRow, askRow); // the question box is last: it stays at the bottom, like a chat
+  askRow.classList.add("tour-send");
+  send.classList.add("send");
+  question.enterKeyHint = "send";
+  panel.hidden = setup.hidden = true;
   more.insertBefore(askBtn, end);
   bar.append(head, say, hint, main, more, panel);
   app.appendChild(bar);
@@ -132,16 +141,18 @@
   let asking = 0; // the question being answered; a newer one, or the end of the tour, drops its answer
   function showKey(open) {
     const m = window.AskAi.chosen(), p = window.AiProviders.PROVIDERS[m.provider];
-    keyRow.hidden = about.hidden = !open;
+    setup.hidden = !open;
     if (!open) return;
+    keyRow.hidden = false;
+    setupTitle.textContent = window.AskAi.hasKey(m.provider) ? "Your " + p.name + " key" : "One step first: add your free " + p.name + " key";
     keyInput.value = "";
     keyInput.placeholder = window.AskAi.hasKey(m.provider) ? "A " + p.name + " key is saved" : "Paste your " + p.name + " key";
     const link = el("a");
     link.href = p.keyPage;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    link.textContent = "Make a " + p.name + " key";
-    about.replaceChildren(p.about + " Each question is sent there with this box's notes. The key stays in this browser. ", link);
+    link.textContent = "1. Make a free " + p.name + " key (opens their site)";
+    about.replaceChildren(link, el("br"), "2. Paste it below and tap Save key. It stays in this browser only. " + p.about + " Each question is sent there with this box's notes.");
   }
   // A column beside the board on a wide screen; on a phone held upright a small window at the bottom.
   const wide = window.matchMedia("(min-width:900px),(orientation:landscape) and (min-width:600px)");
@@ -152,7 +163,10 @@
     size.title = mini ? "Expand" : "Minimise, to work on the drawing";
     const side = !bar.hidden && !mini && wide.matches, roomy = side && window.innerHeight >= 600;
     bar.classList.toggle("side", side);
-    if (roomy) { more.hidden = panel.hidden = false; }
+    if (roomy) {
+      more.hidden = panel.hidden = false;
+      if (setup.hidden && !window.AskAi.hasKey(window.AskAi.chosen().provider)) showKey(true);
+    }
     extraBtn.hidden = askBtn.hidden = roomy; // all of it is on show
     bar.classList.toggle("chatting", !panel.hidden);
     if (document.body.classList.contains("tour-side") !== side) {
@@ -187,7 +201,7 @@
     openMore(true);
     openAsk(true);
     const m = window.AskAi.chosen();
-    if (!window.AskAi.hasKey(m.provider)) { openAsk(true); hint.textContent = "First paste a key for this service."; return; }
+    if (!window.AskAi.hasKey(m.provider)) { openAsk(true); showKey(true); keyInput.focus(); return; }
     // a follow-up question is about the box the last answer was about, with that box's notes, not the answer
     const box = about_.box || about_, mine = ++asking;
     silence();
@@ -380,6 +394,19 @@
     view = null;
   }
 
+  // A key that was just pasted is tried at once, so that a wrong one is seen here and not at the first question.
+  async function checkKey() {
+    showKey(true);
+    setupTitle.textContent = "Checking the key…";
+    try {
+      await window.AskAi.ask({ page: board.pageName(), box: { name: "", say: "test" }, boxes: [], question: "Reply with the single word: ready" }, () => {});
+      setupTitle.textContent = "✓ The key works. Type a question and tap Send.";
+      about.replaceChildren();
+      keyRow.hidden = true;
+    } catch (error) {
+      setupTitle.textContent = "Not working yet: " + error.message;
+    }
+  }
   startBtn.addEventListener("click", () => startTour(false));
   chatBtn.addEventListener("click", () => startTour(true));
   size.addEventListener("click", () => { mini = !mini; layout(); setTimeout(place, 250); });
@@ -394,15 +421,15 @@
   });
   send.addEventListener("click", () => askAi(question.value));
   modelPick.addEventListener("change", () => { window.AskAi.choose(modelPick.value); showKey(!window.AskAi.hasKey(window.AskAi.chosen().provider)); });
-  keyBtn.addEventListener("click", () => showKey(keyRow.hidden));
+  keyBtn.addEventListener("click", () => showKey(setup.hidden));
   keySave.addEventListener("click", () => {
     if (!keyInput.value.trim()) return;
     window.AskAi.setKey(window.AskAi.chosen().provider, keyInput.value);
     keyInput.value = "";
-    showKey(false);
-    hint.textContent = "Key saved in this browser.";
+    checkKey();
   });
   // typing here must not run the board's keyboard shortcuts
+  question.addEventListener("beforeinput", e => { if (e.inputType === "insertLineBreak") { e.preventDefault(); send.click(); } });
   panel.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); (e.target === keyInput ? keySave : send).click(); } });
   end.addEventListener("click", () => stopTour(true));
   next.addEventListener("click", () => obey({ type: "next" }));
