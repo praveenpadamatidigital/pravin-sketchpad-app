@@ -5149,6 +5149,7 @@
     applyGridTransform();
     renderBoard();
   }
+  let tourFoldedMenu = false; // the tour folded the menus of a laptop away, and opens them again at its end
   window.__sketchpadTour = {
     items: () => items,
     pageId: () => pages[activePageIndex].id,
@@ -5158,9 +5159,17 @@
       if (inlineEdit) commitInlineEdit();
       window.__sketchpadTour.quiet(); // the tour needs the microphone and the voice for itself
       touring = true;
+      // Only the board and the tutor: the menus fold away (the "Menu" button brings them back at any time).
+      const root = document.documentElement, menu = document.getElementById("menuBtn");
+      if (menu && !root.classList.contains("phone") && !root.classList.contains("board-only")) { menu.click(); tourFoldedMenu = true; }
       renderBoard();
     },
-    finish: () => { touring = false; tourIds = []; clearInterval(tourPulse); renderBoard(); },
+    finish: () => {
+      touring = false; tourIds = []; clearInterval(tourPulse);
+      if (tourFoldedMenu && document.documentElement.classList.contains("board-only")) document.getElementById("menuBtn").click();
+      tourFoldedMenu = false;
+      renderBoard();
+    },
     numbers: () => new Map(window.VoiceBox.numbering(items).map(n => [n.item.id, n.number])),
     numberOf: id => numberOf(items.find(i => i.id === id)),
     find: name => window.VoiceBox.find(name, items, selectedId),
@@ -5169,20 +5178,21 @@
       const menu = document.getElementById("menuBtn");
       if (document.documentElement.classList.contains("phone") && document.querySelector(".menu-panel:not([hidden])") && menu) menu.click();
     },
-    // Lights the shapes up and brings them to the middle of the part of the board that the tutor bar does not cover.
-    highlight: (ids, covered) => {
+    // Lights the shapes up and brings them to the middle of the part of the board that the tutor window does not cover.
+    // Without shapes (the introduction of the page) the whole drawing is brought there. free: { right, bottom } in screen pixels.
+    highlight: (ids, free) => {
       tourIds = ids || [];
       clearInterval(tourPulse);
-      if (!tourIds.length) { renderBoard(); return; }
-      tourPulse = setInterval(() => renderBoard(), 120);
-      const found = items.filter(i => tourIds.includes(i.id)).map(itemBounds);
-      if (!found.length) return;
+      if (tourIds.length) tourPulse = setInterval(() => renderBoard(), 120);
+      const found = items.filter(i => !tourIds.length || tourIds.includes(i.id)).map(itemBounds).filter(Boolean);
+      if (!found.length) { renderBoard(); return; }
       const x1 = Math.min(...found.map(b => b.x1)), y1 = Math.min(...found.map(b => b.y1));
       const x2 = Math.max(...found.map(b => b.x2)), y2 = Math.max(...found.map(b => b.y2));
       const rect = canvas.getBoundingClientRect();
-      const bottom = Math.min(rect.bottom, window.innerHeight - (covered || 0) - 16);
-      const top = Math.max(rect.top, 0) - rect.top, h = Math.max(120, bottom - rect.top - top), w = canvasSize.w;
-      zoom = Math.max(0.35, Math.min(1.15, (w - 40) / Math.max(40, x2 - x1), (h - 40) / Math.max(40, y2 - y1)));
+      const bottom = Math.min(rect.bottom, free.bottom);
+      const top = Math.max(rect.top, 0) - rect.top, h = Math.max(120, bottom - rect.top - top);
+      const w = Math.max(160, Math.min(rect.right, free.right) - rect.left);
+      zoom = Math.max(tourIds.length ? 0.35 : 0.15, Math.min(1.15, (w - 40) / Math.max(40, x2 - x1), (h - 40) / Math.max(40, y2 - y1)));
       panX = w / 2 - (x1 + x2) / 2 * zoom;
       panY = top + h / 2 - (y1 + y2) / 2 * zoom;
       showZoom();

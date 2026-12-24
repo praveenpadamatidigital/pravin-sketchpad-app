@@ -18,14 +18,28 @@
   const style = document.createElement("style");
   style.textContent =
     ".tour-bar{position:fixed;z-index:1200;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));max-width:720px;margin:0 auto;" +
-    "padding:10px;border-radius:14px;border:2px solid #E07B10;background:var(--bg-elevated);color:var(--text-primary);box-shadow:0 10px 30px rgba(0,0,0,.45)}" +
+    "max-height:75vh;overflow-y:auto;box-sizing:border-box;padding:8px;border-radius:14px;border:2px solid #E07B10;background:var(--bg-elevated);color:var(--text-primary);box-shadow:0 10px 30px rgba(0,0,0,.45)}" +
     ".tour-bar[hidden]{display:none}.tour-head{display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:700;color:#E07B10;margin-bottom:4px}" +
-    ".tour-say{max-height:22vh;overflow-y:auto;font-size:16px;line-height:1.45;margin-bottom:6px}.tour-hint{font-size:12px;color:var(--text-tertiary);margin-bottom:8px}" +
-    ".tour-row{display:flex;gap:6px;margin-top:6px}.tour-row .btn{flex:1;min-height:44px;padding:4px 6px;white-space:nowrap}.tour-row select{min-height:44px}" +
-    // the board's own microphone and tool buttons would take the microphone away from the tour, and cover its bar
+    ".tour-say{max-height:4.4em;overflow-y:auto;font-size:15px;line-height:1.45;margin-bottom:4px}.tour-hint{font-size:12px;color:var(--text-tertiary)}" +
+    ".tour-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.tour-row .btn{flex:1 1 52px;min-height:40px;padding:4px;white-space:nowrap;font-size:13px}" +
+    ".tour-more[hidden]{display:none}" +
+    // A wide screen (laptop, tablet, phone held sideways): the window is a column of its own, from top to bottom, and the
+    // whiteboard moves over to the left of it, so that both are seen side by side.
+    "body.tour-side{--tour-w:clamp(300px,32vw,420px);padding-right:var(--tour-w);box-sizing:border-box}" +
+    "body.tour-side .board-wrap.fullscreen{right:var(--tour-w);width:auto}" +
+    ".tour-bar.side{top:0;right:0;bottom:0;left:auto;width:var(--tour-w);max-width:none;max-height:none;margin:0;border-radius:0;border-width:0 0 0 2px;" +
+    "display:flex;flex-direction:column}.tour-bar.side[hidden]{display:none}.side .tour-say{flex:1;min-height:80px;max-height:none}" +
+    // the chat: a phone held upright gets a taller window, the column uses all the room it has
+    ".chatting .tour-say{min-height:30vh;max-height:30vh;white-space:pre-wrap}.side.chatting .tour-say{min-height:80px;max-height:none}.chatting .tour-hint{display:none}" +
+    ".tour-q,.tour-a{margin:6px 0;padding:8px 10px;border-radius:12px;width:fit-content;max-width:92%}" +
+    ".tour-q{margin-left:auto;background:#E07B10;color:#111}.tour-a{background:var(--bg-base)}.tour-now{margin:8px 0 0;color:var(--text-secondary)}" +
+    // minimised: only the buttons to move on, in the corner, while working on the drawing
+    ".tour-bar.mini{left:auto;width:min(320px,calc(100vw - 16px));margin:0}.mini :is(.tour-row .btn:last-child,.tour-say,.tour-hint,.tour-more,.tour-ask){display:none}" +
+    ".tour-head{align-items:center}.tour-head span:first-child{margin-right:auto}.tour-head .btn{min-height:32px;padding:2px 10px}" +
+    // Ask AI: the question box, the model and the key
     ".tour-ask[hidden],.tour-ask [hidden]{display:none}.tour-ask{border-top:1px solid var(--border-strong);margin-top:8px}" +
-    ".tour-ask :is(input,select){flex:1;min-width:0;min-height:44px;padding:6px 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-base);color:var(--text-primary);font-size:16px}" +
-    ".tour-ask .tour-row .btn{flex:0 0 auto;min-width:64px}.tour-ask a{color:var(--accent)}" +
+    ".tour-ask :is(textarea,input,select){flex:1;min-width:0;min-height:44px;box-sizing:border-box;padding:6px 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-base);color:var(--text-primary);font:inherit;font-size:16px;line-height:1.4}" +
+    ".tour-ask textarea{resize:vertical}.tour-ask .tour-row .btn{flex:0 0 auto;min-width:64px}.tour-ask a{color:var(--accent)}" +
     "body.tour-on :is(#voicePageBtn,#voiceTypingBtn,#voiceStatus,#qtFab){display:none !important}";
   document.head.appendChild(style);
 
@@ -40,7 +54,9 @@
   const startBtn = button("▶ Tour", "The tutor explains this page, box by box");
   startBtn.id = "tourBtn";
   startBtn.style.borderColor = "#E07B10";
-  toolbar.prepend(startBtn);
+  const chatBtn = button("✨ Ask AI", "Chat with the AI about this page, beside the whiteboard");
+  chatBtn.id = "askAiBtn";
+  toolbar.prepend(startBtn, chatBtn);
 
   const bar = el("div", "tour-bar"), head = el("div", "tour-head"), title = el("span"), pos = el("span");
   const say = el("div", "tour-say"), hint = el("div", "tour-hint"), main = el("div", "tour-row"), more = el("div", "tour-row");
@@ -48,25 +64,30 @@
   say.setAttribute("aria-live", "polite");
   const back = button("⏮ Back"), play = button("⏸ Stop"), again = button("↻ Repeat"), next = button("Next ⏭");
   const mic = button("🎤 Listening", "Voice commands on or off"), mute = button("🔊", "Voice of the tutor on or off"), end = button("✕ End");
+  const extraBtn = button("⋯", "More: microphone, speed, sound, Ask AI, end");
   const speed = el("select", "btn");
   speed.title = "Speed";
   speed.innerHTML = '<option value="0.8">Slow</option><option value="1" selected>Normal</option><option value="1.2">Fast</option>';
-  head.append(title, pos);
-  main.append(back, play, again, next);
+  const size = button("▁", "Minimise, to work on the drawing");
+  head.append(title, pos, size);
+  main.append(back, play, again, next, extraBtn);
+  more.classList.add("tour-more");
+  more.hidden = true;
   more.append(mic, speed, mute, end);
   // Ask AI: a question about the box on screen
   const askBtn = button("✨ Ask AI"), panel = el("div", "tour-ask");
   const modelRow = el("div", "tour-row"), keyRow = el("div", "tour-row"), askRow = el("div", "tour-row");
-  const modelPick = el("select"), keyBtn = button("Key"), logBtn = button("Chat log"), keyInput = el("input"), keySave = button("Save key");
-  const question = el("input"), send = button("Ask"), about = el("div", "tour-hint");
+  const modelPick = el("select"), keyBtn = button("Key"), keyInput = el("input"), keySave = button("Save key");
+  const question = el("textarea"), send = button("Ask"), about = el("div", "tour-hint");
   window.AskAi.models().forEach(m => modelPick.add(new Option(m.label, m.id)));
   modelPick.value = window.AskAi.chosen().id;
   modelPick.title = "AI model";
   keyInput.type = "password";
   keyInput.autocomplete = "off";
   question.placeholder = 'Type a question, or say "ask …"';
+  question.rows = 3;
   askRow.append(question, send);
-  modelRow.append(modelPick, keyBtn, logBtn);
+  modelRow.append(modelPick, keyBtn);
   keyRow.append(keyInput, keySave);
   panel.append(askRow, modelRow, keyRow, about);
   panel.hidden = keyRow.hidden = about.hidden = true;
@@ -122,27 +143,62 @@
     link.textContent = "Make a " + p.name + " key";
     about.replaceChildren(p.about + " Each question is sent there with this box's notes. The key stays in this browser. ", link);
   }
+  // A column beside the board on a wide screen; on a phone held upright a small window at the bottom.
+  const wide = window.matchMedia("(min-width:900px),(orientation:landscape) and (min-width:600px)");
+  let mini = false;
+  function layout() {
+    bar.classList.toggle("mini", mini);
+    size.textContent = mini ? "⤢" : "▁";
+    size.title = mini ? "Expand" : "Minimise, to work on the drawing";
+    const side = !bar.hidden && !mini && wide.matches, roomy = side && window.innerHeight >= 600;
+    bar.classList.toggle("side", side);
+    if (roomy) { more.hidden = panel.hidden = false; }
+    extraBtn.hidden = askBtn.hidden = roomy; // all of it is on show
+    bar.classList.toggle("chatting", !panel.hidden);
+    if (document.body.classList.contains("tour-side") !== side) {
+      document.body.classList.toggle("tour-side", side);
+      window.dispatchEvent(new Event("resize")); // the board measures its new width
+    }
+  }
+  // The window stays small on a phone: the second row and Ask AI open only when wanted.
+  function openMore(open) {
+    more.hidden = !open;
+    extraBtn.setAttribute("aria-expanded", String(open));
+    if (!open) openAsk(false);
+    else place();
+  }
+  // Lights up the current box in the part of the screen the window leaves free.
+  function place() {
+    const stop = current();
+    if (!stop) return;
+    const box = bar.getBoundingClientRect(), side = box.left > window.innerWidth / 3;
+    board.highlight(stop.ids, { right: side ? box.left - 8 : window.innerWidth, bottom: side ? window.innerHeight : box.top - 8 });
+  }
   function openAsk(open) {
     panel.hidden = !open;
+    bar.classList.toggle("chatting", open);
     showKey(open && !window.AskAi.hasKey(window.AskAi.chosen().provider));
-    if (current()) board.highlight(current().ids, bar.offsetHeight);
+    if (current()) show();
   }
   async function askAi(text) {
     const q = String(text || "").trim(), about_ = current();
     if (!q || !about_) return;
+    mini = false;
+    openMore(true);
+    openAsk(true);
     const m = window.AskAi.chosen();
     if (!window.AskAi.hasKey(m.provider)) { openAsk(true); hint.textContent = "First paste a key for this service."; return; }
     // a follow-up question is about the box the last answer was about, with that box's notes, not the answer
     const box = about_.box || about_, mine = ++asking;
     silence();
     state = "waiting";
-    say.textContent = "Thinking…";
+    words({ q, a: "Thinking…" });
     hint.textContent = m.label;
     question.value = "";
     try {
       const answer = await window.AskAi.ask(
         { page: board.pageName(), box, boxes: stops.map(s => s.name), question: q, earlier: window.AskAi.log(pageId) },
-        partial => { if (mine !== asking) throw new Error("dropped"); say.textContent = partial; });
+        partial => { if (mine !== asking) throw new Error("dropped"); words({ q, a: partial }); });
       if (mine !== asking) return;
       window.AskAi.remember(pageId, { q, a: answer, box: box.name, model: m.label, at: new Date().toISOString() });
       extra = { ids: box.ids, name: box.name, say: answer, box, model: m.label };
@@ -154,20 +210,18 @@
       show();
     }
   }
-  function showLog() {
+  // The words of the window. While Ask AI is open: the whole conversation of this page, newest at the bottom.
+  // pending: { q, a } the question being answered now.
+  function words(pending) {
+    const stop = current();
+    if (panel.hidden) { say.textContent = stop ? stop.say : ""; return; }
+    const line = (className, text) => { const p = el("p", className); p.textContent = text; return p; };
     const entries = window.AskAi.log(pageId);
-    silence();
-    state = "waiting";
-    say.textContent = entries.length ? "" : "No questions on this page yet.";
-    for (const e of entries.slice().reverse()) {
-      const q = el("p"), a = el("p");
-      q.style.fontWeight = "700";
-      q.textContent = (e.box ? e.box + ": " : "") + e.q;
-      a.textContent = e.a + " (" + e.model + ")";
-      say.append(q, a);
-    }
-    say.scrollTop = 0;
-    hint.textContent = 'Say "repeat" to go back to the box.';
+    say.replaceChildren(...entries.flatMap(e => [line("tour-q", (e.box ? e.box + ": " : "") + e.q), line("tour-a", e.a)]));
+    if (pending) say.append(line("tour-q", pending.q), line("tour-a", pending.a));
+    else if (stop && !(stop.model && entries.length && entries[entries.length - 1].a === stop.say)) say.append(line("tour-now", stop.say));
+    else if (!entries.length) say.append(line("tour-now", "Ask a question about this box."));
+    say.scrollTop = say.scrollHeight;
   }
 
   const numberOf = stop => (stop.ids.length ? board.numberOf(stop.ids[0]) : "");
@@ -175,7 +229,7 @@
     const stop = current(), number = numberOf(stop);
     title.textContent = stop.ids.length ? "Box " + number + (stop.name ? " · " + stop.name : "") : "This page";
     pos.textContent = extra ? (extra.model ? "AI" : "asked for") : at + " of " + (stops.length - 1);
-    say.textContent = stop.say;
+    words();
     play.textContent = state === "speaking" ? "⏸ Stop" : "▶ Resume";
     back.disabled = !extra && at === 0;
     const last = !extra && at === stops.length - 1;
@@ -185,7 +239,7 @@
       : extra ? 'Say "resume" to go back to the tour, or "explain" and a number.'
       : last ? 'That was the last box. Say "repeat", "back" or "end tour".'
       : 'Say "next", "repeat", "back", or "explain" and a number.';
-    board.highlight(stop.ids, bar.offsetHeight);
+    place();
   }
   // Tells the current stop, from the sentence "from".
   function tell(from) {
@@ -282,8 +336,8 @@
     } catch (_) { return ""; }
   }
 
-  async function startTour() {
-    if (!bar.hidden) return;
+  async function startTour(chat) {
+    if (!bar.hidden) { if (chat) { mini = false; layout(); openMore(true); openAsk(true); question.focus(); } return; }
     // Phones only allow speech that starts with a tap, so speak once now, before waiting for the note.
     if (canSpeak()) { window.speechSynthesis.cancel(); window.speechSynthesis.speak(new SpeechSynthesisUtterance(" ")); }
     pageId = board.pageId();
@@ -297,20 +351,27 @@
     showMic();
     const text = await noteOf(pageId);
     if (bar.hidden || board.pageId() !== pageId) return;
-    openAsk(false);
+    mini = false;
+    openMore(false);
+    layout();
+    if (chat) { openMore(true); openAsk(true); }
     note = text;
     const built = window.TourScript.build(board.items(), note, board.pageName(), board.numbers());
     if (!built.length) { say.textContent = "There is nothing to explain on this page yet. Add boxes, or a note."; return; }
     stops = built;
     keepScreenOn();
     listen();
-    goTo(0);
+    if (!chat) return goTo(0);
+    // opened to chat: nothing is read out until asked
+    at = 0; state = "waiting"; show();
+    setTimeout(place, 250);
   }
   function stopTour(restore) {
     asking++;
     silence();
     deafen();
     bar.hidden = true;
+    layout();
     stops = []; extra = null; state = "idle";
     document.body.classList.remove("tour-on");
     if (wake) { wake.release().catch(() => {}); wake = null; }
@@ -319,8 +380,18 @@
     view = null;
   }
 
-  startBtn.addEventListener("click", startTour);
+  startBtn.addEventListener("click", () => startTour(false));
+  chatBtn.addEventListener("click", () => startTour(true));
+  size.addEventListener("click", () => { mini = !mini; layout(); setTimeout(place, 250); });
+  extraBtn.addEventListener("click", () => openMore(more.hidden));
   askBtn.addEventListener("click", () => openAsk(panel.hidden));
+  let settle = null;
+  window.addEventListener("resize", () => {
+    if (bar.hidden) return;
+    layout();
+    clearTimeout(settle);
+    settle = setTimeout(place, 200);
+  });
   send.addEventListener("click", () => askAi(question.value));
   modelPick.addEventListener("change", () => { window.AskAi.choose(modelPick.value); showKey(!window.AskAi.hasKey(window.AskAi.chosen().provider)); });
   keyBtn.addEventListener("click", () => showKey(keyRow.hidden));
@@ -331,9 +402,8 @@
     showKey(false);
     hint.textContent = "Key saved in this browser.";
   });
-  logBtn.addEventListener("click", showLog);
   // typing here must not run the board's keyboard shortcuts
-  panel.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter") (e.target === keyInput ? keySave : send).click(); });
+  panel.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); (e.target === keyInput ? keySave : send).click(); } });
   end.addEventListener("click", () => stopTour(true));
   next.addEventListener("click", () => obey({ type: "next" }));
   back.addEventListener("click", () => obey({ type: "back" }));
