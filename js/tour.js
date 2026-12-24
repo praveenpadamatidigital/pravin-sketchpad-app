@@ -91,8 +91,12 @@
   const question = el("textarea"), send = button("Send ➤", "Send the question (Enter)"), about = el("div", "tour-about");
   const setup = el("div", "tour-setup"), setupTitle = el("b");
   const talkBtn = button("☁️", "Talk: speak with the AI, hands free");
-  window.AskAi.models().forEach(m => modelPick.add(new Option(m.label, m.id)));
-  modelPick.value = window.AskAi.chosen().id;
+  function fillModels() {
+    modelPick.replaceChildren(...window.AskAi.models().map(m => new Option(m.label, m.id)));
+    modelPick.value = window.AskAi.chosen().id;
+  }
+  fillModels();
+  if (window.FreeModels) window.FreeModels.load().then(fillModels); // new free models show up by themselves
   modelPick.title = "AI model";
   keyInput.type = "password";
   keyInput.autocomplete = "off";
@@ -349,8 +353,10 @@
         partial => { if (mine !== asking) throw new Error("dropped"); words({ q, a: partial }); });
       if (mine !== asking) return;
       busy = false;
-      window.AskAi.remember(pageId, { q, a: answer, box: box.name, model: m.label, used: files.used, at: new Date().toISOString() });
-      extra = { ids: box.ids, name: box.name, say: answer, box, model: m.label };
+      // "any free model" picks for itself, so say which one answered
+      const by = window.AskAi.answeredBy, label = m.provider === "openrouter" && by ? "OpenRouter: answered by " + by : m.label;
+      window.AskAi.remember(pageId, { q, a: answer, box: box.name, model: label, used: files.used, at: new Date().toISOString() });
+      extra = { ids: box.ids, name: box.name, say: answer, box, model: label };
       tell(0);
     } catch (error) {
       if (mine !== asking) return;

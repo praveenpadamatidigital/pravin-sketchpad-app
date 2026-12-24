@@ -8,14 +8,14 @@
   "use strict";
   const anchor = document.getElementById("newPageBtn");
   // Online only: the laptop server has no import route and has its own page maker (Make-Page.bat).
-  if (!window.__sketchpadCloudMode || !anchor || !window.PageMakerCore || !window.AskAi) return;
+  if (!window.__sketchpadCloudMode || !anchor || !window.PageMakerCore || !window.AskAi || !window.FreeModels) return;
 
   const KEY = "sketchpad_ai_key_v1_", CHOICE = "sketchpad_page_model_v1", MOST = 3;
   // To add a service: one entry here. The key names are shared with Ask AI. The first entry is the default.
   const SERVICES = {
     groq: { name: "Groq", label: "Groq · GPT-OSS 120B (free)", url: "https://api.groq.com/openai/v1/chat/completions", model: "openai/gpt-oss-120b",
       extra: { max_tokens: 2800, reasoning_effort: "low", response_format: { type: "json_object" } } },
-    openrouter: { name: "OpenRouter", label: "OpenRouter · DeepSeek V4.1 Flash (free)", url: "https://openrouter.ai/api/v1/chat/completions", model: "deepseek/deepseek-v4.1-flash-1214:free",
+    openrouter: { name: "OpenRouter", url: "https://openrouter.ai/api/v1/chat/completions", model: "deepseek/deepseek-v4.1-flash-1214:free", // used until another free model is chosen
       extra: { max_tokens: 8000, reasoning: { effort: "low" } } } // room for its thinking before the answer
   };
   const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -35,7 +35,7 @@
   const key = el("input", { type: "password", autocomplete: "off" });
   const ask = el("input", { type: "text", placeholder: "From GitHub, e.g. elevator chapter 2, or react 43", autocomplete: "off" });
   const found = el("select", { title: "Chapter or lesson saved in your GitHub" });
-  const pick = el("select", { title: "Which model writes the page" }, ...Object.entries(SERVICES).map(([id, s]) => new Option(s.label, id)));
+  const pick = el("select", { title: "Which model writes the page" });
   const about = el("p", {});
   const say = el("p", { className: "say" });
   const go = el("button", { type: "button", className: "btn", textContent: "Make page" });
@@ -49,17 +49,28 @@
   let from = "pasted text", busy = false, sources = [], asked = "";
   const status = message => { say.textContent = message; };
 
-  const service = () => SERVICES[pick.value];
+  // The choice is "groq" or the name of a free OpenRouter model.
+  const provider = () => (pick.value === "groq" ? "groq" : "openrouter");
+  const service = () => (pick.value === "groq" ? SERVICES.groq : { ...SERVICES.openrouter, model: pick.value });
+  function fillModels(list) {
+    let want = localStorage.getItem(CHOICE) || "groq";
+    if (want === "openrouter") want = SERVICES.openrouter.model;
+    const free = list.length ? list : [[SERVICES.openrouter.model, "DeepSeek V4.1 Flash"]];
+    pick.replaceChildren(new Option(SERVICES.groq.label, "groq"), ...free.map(([id, name]) => new Option("OpenRouter · " + name + " (free)", id)));
+    pick.value = [...pick.options].some(o => o.value === want) ? want : "groq";
+    showService();
+  }
   function showService() {
-    key.hidden = window.AskAi.hasKey(pick.value);
+    key.hidden = window.AskAi.hasKey(provider());
     key.placeholder = "Your " + service().name + " key (kept only in this browser)";
     about.textContent = "The text is sent to " + service().name + " with your key." +
-      (pick.value === "openrouter" ? " Free models there may keep or learn from it." : "") + " The page and note are saved to your private GitHub data.";
+      (provider() === "openrouter" ? " Free models there may keep or learn from it." : "") + " The page and note are saved to your private GitHub data.";
   }
-  if (SERVICES[localStorage.getItem(CHOICE)]) pick.value = localStorage.getItem(CHOICE);
+  fillModels([]);
   pick.addEventListener("change", () => { localStorage.setItem(CHOICE, pick.value); key.value = ""; showService(); });
 
   open.addEventListener("click", async () => {
+    window.FreeModels.load().then(list => { if (!busy) fillModels(list); });
     showService();
     if (!busy) status("");
     box.showModal();
@@ -117,8 +128,9 @@
 
   const wait = seconds => new Promise(r => setTimeout(r, seconds * 1000));
 
+  let answeredBy = "";
   async function model(messages, again) {
-    const id = pick.value, to = service();
+    const id = provider(), to = service();
     const res = await fetch(to.url, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + localStorage.getItem(KEY + id) },
@@ -131,7 +143,7 @@
     if (res.status === 401) { window.AskAi.setKey(id, ""); key.hidden = false; throw new Error(to.name + " did not accept the key. Paste it again."); }
     const reply = await res.json().catch(() => ({}));
     const content = reply.choices && reply.choices[0] && reply.choices[0].message && reply.choices[0].message.content;
-    if (res.ok && content) return content;
+    if (res.ok && content) { answeredBy = reply.model || to.model; return content; }
     if (res.status === 413) throw new Error("That is too much text for the free limit. Use a shorter piece.");
     if (res.status === 429) throw new Error("The free limit is reached for now. Try later, or choose the other model.");
     const why = String((reply.error && reply.error.message) || "").slice(0, 200);
@@ -153,18 +165,18 @@
     const links = [...new Set(part.match(/https?:\/\/[^\s)\]>"']+/g) || [])];
     const page = core.board(draft, folder.value, new Date().toISOString(), [source]);
     const res = await fetch("/api/pages/import", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ folder: folder.value, page, md: core.note(draft, links, service().model, [source]) }) });
+      body: JSON.stringify({ folder: folder.value, page, md: core.note(draft, links, answeredBy, [source]) }) });
     const saved = await res.json().catch(() => ({}));
     if (!saved.ok) throw new Error("The page was made but not saved: " + (saved.error || res.status));
     return saved;
   }
 
   go.addEventListener("click", async () => {
-    if (key.value.trim()) { window.AskAi.setKey(pick.value, key.value); key.value = ""; key.hidden = true; }
+    if (key.value.trim()) { window.AskAi.setKey(provider(), key.value); key.value = ""; key.hidden = true; }
     if (ask.value.trim() !== asked) await fromPrompt();
     const material = text.value.trim();
     if (material.length < 200) return status("Choose a chapter, or paste at least a few paragraphs.");
-    if (!window.AskAi.hasKey(pick.value)) { key.hidden = false; return status("Paste your " + service().name + " key first."); }
+    if (!window.AskAi.hasKey(provider())) { key.hidden = false; return status("Paste your " + service().name + " key first."); }
     if (!folder.value) return status("The folder list has not loaded. Check the GitHub connection.");
     busy = go.disabled = pick.disabled = true;
     const parts = window.PageMakerCore.split(material), made = [], source = from;
@@ -175,7 +187,7 @@
         status("Making page " + (i + 1) + " of " + Math.min(parts.length, MOST) + "… keep this screen open.");
         made.push(await makePage(rules, parts[i], source));
       }
-      status("Saved." + (parts.length > MOST ? " Only the first " + MOST + " parts were made; paste the rest next." : ""));
+      status("Saved. Written by " + answeredBy + "." + (parts.length > MOST ? " Only the first " + MOST + " parts were made; paste the rest next." : ""));
     } catch (e) { status(e.message); }
     busy = go.disabled = pick.disabled = false;
     for (const page of made) say.append(el("br", {}), el("a", { href: "?page=" + encodeURIComponent(page.id), textContent: "Open “" + page.name + "”" }));

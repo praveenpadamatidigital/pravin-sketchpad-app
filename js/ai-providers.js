@@ -75,7 +75,7 @@
    * Returns the tokens used, or throws an Error whose message can be shown to the user.
    * timeout: the longest silence, in milliseconds.
    */
-  async function ask({ provider, model, key, guide, message, onText, timeout }) {
+  async function ask({ provider, model, key, guide, message, onText, onModel, timeout }) {
     const service = PROVIDERS[provider], { url, headers, body } = service.request(key, guide, message, model || service.models[0][0]);
     const stop = new AbortController();
     let timer = null, tokens = 0;
@@ -98,6 +98,7 @@
           let json;
           try { json = JSON.parse(line.slice(5)); } catch (_) { continue; }
           if (json.error) throw new Error(service.name + " stopped in the middle of the answer.");
+          if (json.model && onModel) onModel(json.model); // the model that really answers
           const piece = service.piece(json);
           if (piece.tokens) tokens = piece.tokens;
           if (piece.text) { clearTimeout(timer); await onText(piece.text); waitAgain(); }

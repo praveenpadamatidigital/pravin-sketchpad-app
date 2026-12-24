@@ -47,8 +47,9 @@
   async function ask(request, onText) {
     const m = chosen();
     let answer = "";
+    AskAi.answeredBy = "";
     await window.AiProviders.ask({ provider: m.provider, model: m.model, key: load(KEY + m.provider), guide: GUIDE,
-      message: message(request), timeout: 30000, onText: piece => { answer += piece; onText(answer); } });
+      message: message(request), timeout: 30000, onModel: name => { AskAi.answeredBy = name; }, onText: piece => { answer += piece; onText(answer); } });
     // some open models show their thinking first
     answer = answer.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
     if (!answer) throw new Error("The AI gave no answer. Try another model.");
