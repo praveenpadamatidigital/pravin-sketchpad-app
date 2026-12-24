@@ -345,10 +345,10 @@
   .ctx-row.wrap { flex-wrap: wrap; }
   /* Selected shape: violet microphone = commands. The blue microphone beside an open box types (js/voice-typing.js). */
   /* The one microphone for commands: always on screen, beside the quick tools button (js: #micDock). */
-  .mic-dock { position: fixed; z-index: 9999; right: calc(84px + env(safe-area-inset-right, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }
+  .mic-dock { position: fixed; z-index: 9999; right: calc(84px + env(safe-area-inset-right, 0px)); bottom: calc(20px + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }
   .mic-dock > * { pointer-events: auto; }
-  #voicePageBtn { width: 60px; height: 60px; border-radius: 50%; border: 2px solid #fff; background: #7c3aed; color: #fff; font-size: 26px; line-height: 1; padding: 0; cursor: pointer; box-shadow: 0 4px 16px rgba(0,0,0,.45); touch-action: manipulation; }
-  #voicePageBtn.listening, #voicePageBtn.recording { background: #dc2626; box-shadow: 0 0 0 8px rgba(220,38,38,.3); }
+  #voicePageBtn { width: 44px; height: 44px; border-radius: 50%; border: 2px solid #fff; background: #7c3aed; color: #fff; font-size: 20px; line-height: 1; padding: 0; cursor: pointer; box-shadow: 0 4px 16px rgba(0,0,0,.45); touch-action: manipulation; }
+  #voicePageBtn.listening, #voicePageBtn.recording { background: #dc2626; box-shadow: 0 0 0 4px rgba(220,38,38,.3); }
   .mic-dock.typing #voicePageBtn { visibility: hidden; } /* an open box has its own microphone, which only types */
   #voiceStatus { max-width: min(340px, calc(100vw - 104px)); box-sizing: border-box; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--bg-card); color: var(--text-primary); font: 500 14px/1.4 system-ui, sans-serif; box-shadow: 0 4px 16px rgba(0,0,0,.4); }
   #voiceStatus[hidden] { display: none; }
