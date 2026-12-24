@@ -1464,7 +1464,11 @@
     // The guide for open models, like CLAUDE.md: read from the private data repo, never shipped with the app.
     if (pathname === "/api/guide") {
       var gf = await ghGetFile("OPEN-MODEL-GUIDE.md");
-      return jsonResponse({ content: gf.exists ? gf.text.replace(/^\uFEFF/, "") : "" });
+      // and the CONTEXT.md of the folder the page is in (?page=<id>)
+      var read = function (file) { return file.exists ? file.text.replace(/^\uFEFF/, "") : ""; };
+      var folderDir = pageParam ? (await pageRel(safePageId(pageParam))).split("/")[0] : "";
+      var cf = folderDir ? await ghGetFile(folderDir + "/CONTEXT.md") : { exists: false };
+      return jsonResponse({ content: read(gf), context: read(cf), folder: folderDir });
     }
     if (pathname === "/api/page-doc") {
       var dpid = safePageId(pageParam);

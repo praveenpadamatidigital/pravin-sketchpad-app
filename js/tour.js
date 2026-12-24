@@ -115,6 +115,8 @@
   // Files and folders to answer from (js/attach.js). The line under the buttons says what goes where.
   const filesBtn = button("📎", "Attach notes or code to ask about");
   const folderBtn = button("📁", "Attach a folder (on a phone, pick several files instead)"), dropBtn = button("✕ Remove", "Remove all attached files");
+  const guideNote = el("div", "tour-about");
+  guideNote.style.fontSize = "12px";
   const attachNote = el("div", "tour-about");
   attachNote.style.fontSize = "12px";
   const picker = folder => {
@@ -146,7 +148,7 @@
   dropBtn.textContent = "✕";
   [filesBtn, folderBtn, dropBtn].forEach(b => b.setAttribute("aria-label", b.title));
   showAttached(0);
-  panel.append(setup, voiceRow, modelRow, attachNote, askRow); // the question box is last: it stays at the bottom, like a chat
+  panel.append(setup, voiceRow, modelRow, guideNote, attachNote, askRow); // the question box is last: it stays at the bottom, like a chat
   askRow.classList.add("tour-send");
   send.classList.add("send");
   question.enterKeyHint = "send";
@@ -241,14 +243,27 @@
     const box = bar.getBoundingClientRect(), side = box.left > window.innerWidth / 3;
     board.highlight(stop.ids, { right: side ? box.left - 8 : window.innerWidth, bottom: side ? window.innerHeight : box.top - 8 });
   }
-  // The guide for open models is fetched in the background each time the chat opens, and sent with every question.
-  let guide = "", guideLoad = Promise.resolve();
+  // The guide for open models, and the CONTEXT.md of this page's folder, are fetched in the background when the
+  // chat opens and sent with every question. The line in the panel says what was loaded, or why not.
+  let guide = "", folderNotes = "", guidePage = null, guideLoad = Promise.resolve();
   function loadGuide() {
-    guideLoad = fetch("/api/guide").then(r => (r.ok ? r.json() : null)).then(j => { guide = (j && j.content) || ""; })
-      .catch(() => {}); // no guide, or offline: the question still goes, without it
+    const page = guidePage = board.pageId();
+    guide = folderNotes = "";
+    guideNote.textContent = "Loading the guide…";
+    const fail = why => { if (page === guidePage) { guidePage = null; guideNote.textContent = "✗ Guide not loaded: " + why; } };
+    guideLoad = fetch("/api/guide?page=" + encodeURIComponent(page)).then(async r => {
+      if (r.status === 404) return fail("it loads on the online whiteboard only.");
+      const j = await r.json();
+      if (!r.ok) return fail(j.error || "error " + r.status);
+      if (page !== guidePage) return;
+      guide = j.content || "";
+      folderNotes = j.context || "";
+      guideNote.textContent = (guide ? "✓ Guide loaded" : "✗ No OPEN-MODEL-GUIDE.md in your data") +
+        (folderNotes ? " · ✓ " + j.folder + " notes" : " · no folder notes here");
+    }).catch(() => fail("no connection."));
   }
   function openAsk(open) {
-    if (open && panel.hidden) loadGuide();
+    if (open && (panel.hidden || guidePage !== board.pageId())) loadGuide();
     keyRow.hidden = false;
     if (!open && talking) talking = false;
     panel.hidden = !open;
@@ -275,11 +290,13 @@
     talkState();
     const files = window.Attach.pick(q, 6000);
     try {
+      if (guidePage !== board.pageId()) loadGuide(); // another page, or the last try failed
       await guideLoad;
       if (mine !== asking) return;
       const answer = await window.AskAi.ask(
         { page: board.pageName(), box, boxes: stops.map(s => s.name), question: q, earlier: window.AskAi.log(pageId), attached: files.text,
-          guide: files.used.some(n => /OPEN-MODEL-GUIDE\.md$/i.test(n)) ? "" : guide }, // not twice
+          guide: files.used.some(n => /OPEN-MODEL-GUIDE\.md$/i.test(n)) ? "" : guide, // not twice
+          folderNotes },
         partial => { if (mine !== asking) throw new Error("dropped"); words({ q, a: partial }); });
       if (mine !== asking) return;
       busy = false;

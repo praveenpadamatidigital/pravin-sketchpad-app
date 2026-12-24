@@ -9,6 +9,8 @@ const m = A.message({ page: "P", box: { name: "Box A", say: "x".repeat(9000) }, 
 assert.ok(m.includes("Q: what") && m.endsWith("QUESTION: why?") && m.length < 4300);
 const g = A.message({ page: "P", box: { name: "", say: "" }, boxes: [], question: "q", guide: "G".repeat(9000) });
 assert.ok(g.startsWith("GUIDE") && g.length < 4300);
+const n = A.message({ page: "P", box: { name: "", say: "" }, boxes: [], question: "q", folderNotes: "N".repeat(9000) });
+assert.ok(n.startsWith("FOLDER NOTES") && n.length < 2300);
 assert.deepStrictEqual(T.command("Ask why is the reply streamed?"), { type: "ask", question: "why is the reply streamed?" });
 assert.strictEqual(T.command("stop").type, "stop");
 console.log("ask-ai: all passed");
