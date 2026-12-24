@@ -152,6 +152,9 @@
   function command(heard) {
     const text = String(heard || "").toLowerCase().replace(/[,!?]+|\.(?=\s|$)/g, " ").replace(/\b(please|okay|ok)\b/g, " ").replace(/\s+/g, " ").trim();
     for (const [type, re] of COMMANDS) if (re.test(text)) return { type };
+    // "ask why is it streamed" goes to the AI. Longer than a command, so it starts with the word "ask".
+    const question = String(heard || "").trim().match(/^(?:ask|question)(?: ai| the ai)?[,:]?\s+(.{3,300})$/i);
+    if (question) return { type: "ask", question: question[1] };
     const jump = text.match(/^(?:can you )?(?:explain|jump to|go to|show me|tell me about)\s+(.{1,60})$/);
     return jump ? { type: "explain", name: jump[1] } : null;
   }

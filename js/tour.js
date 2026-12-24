@@ -23,6 +23,9 @@
     ".tour-say{max-height:22vh;overflow-y:auto;font-size:16px;line-height:1.45;margin-bottom:6px}.tour-hint{font-size:12px;color:var(--text-tertiary);margin-bottom:8px}" +
     ".tour-row{display:flex;gap:6px;margin-top:6px}.tour-row .btn{flex:1;min-height:44px;padding:4px 6px;white-space:nowrap}.tour-row select{min-height:44px}" +
     // the board's own microphone and tool buttons would take the microphone away from the tour, and cover its bar
+    ".tour-ask[hidden],.tour-ask [hidden]{display:none}.tour-ask{border-top:1px solid var(--border-strong);margin-top:8px}" +
+    ".tour-ask :is(input,select){flex:1;min-width:0;min-height:44px;padding:6px 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-base);color:var(--text-primary);font-size:16px}" +
+    ".tour-ask .tour-row .btn{flex:0 0 auto;min-width:64px}.tour-ask a{color:var(--accent)}" +
     "body.tour-on :is(#voicePageBtn,#voiceTypingBtn,#voiceStatus,#qtFab){display:none !important}";
   document.head.appendChild(style);
 
@@ -51,7 +54,24 @@
   head.append(title, pos);
   main.append(back, play, again, next);
   more.append(mic, speed, mute, end);
-  bar.append(head, say, hint, main, more);
+  // Ask AI: a question about the box on screen
+  const askBtn = button("✨ Ask AI"), panel = el("div", "tour-ask");
+  const modelRow = el("div", "tour-row"), keyRow = el("div", "tour-row"), askRow = el("div", "tour-row");
+  const modelPick = el("select"), keyBtn = button("Key"), logBtn = button("Chat log"), keyInput = el("input"), keySave = button("Save key");
+  const question = el("input"), send = button("Ask"), about = el("div", "tour-hint");
+  window.AskAi.models().forEach(m => modelPick.add(new Option(m.label, m.id)));
+  modelPick.value = window.AskAi.chosen().id;
+  modelPick.title = "AI model";
+  keyInput.type = "password";
+  keyInput.autocomplete = "off";
+  question.placeholder = 'Type a question, or say "ask …"';
+  askRow.append(question, send);
+  modelRow.append(modelPick, keyBtn, logBtn);
+  keyRow.append(keyInput, keySave);
+  panel.append(askRow, modelRow, keyRow, about);
+  panel.hidden = keyRow.hidden = about.hidden = true;
+  more.insertBefore(askBtn, end);
+  bar.append(head, say, hint, main, more, panel);
   app.appendChild(bar);
 
   // stops: the walk through the page. extra: one box asked for by name, told on the side; "resume" goes back to the walk.
@@ -87,11 +107,74 @@
   }
   let speaking = ""; // the words being said now
 
+  // ---------- Ask AI ----------
+  let asking = 0; // the question being answered; a newer one, or the end of the tour, drops its answer
+  function showKey(open) {
+    const m = window.AskAi.chosen(), p = window.AiProviders.PROVIDERS[m.provider];
+    keyRow.hidden = about.hidden = !open;
+    if (!open) return;
+    keyInput.value = "";
+    keyInput.placeholder = window.AskAi.hasKey(m.provider) ? "A " + p.name + " key is saved" : "Paste your " + p.name + " key";
+    const link = el("a");
+    link.href = p.keyPage;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = "Make a " + p.name + " key";
+    about.replaceChildren(p.about + " Each question is sent there with this box's notes. The key stays in this browser. ", link);
+  }
+  function openAsk(open) {
+    panel.hidden = !open;
+    showKey(open && !window.AskAi.hasKey(window.AskAi.chosen().provider));
+    if (current()) board.highlight(current().ids, bar.offsetHeight);
+  }
+  async function askAi(text) {
+    const q = String(text || "").trim(), about_ = current();
+    if (!q || !about_) return;
+    const m = window.AskAi.chosen();
+    if (!window.AskAi.hasKey(m.provider)) { openAsk(true); hint.textContent = "First paste a key for this service."; return; }
+    // a follow-up question is about the box the last answer was about, with that box's notes, not the answer
+    const box = about_.box || about_, mine = ++asking;
+    silence();
+    state = "waiting";
+    say.textContent = "Thinking…";
+    hint.textContent = m.label;
+    question.value = "";
+    try {
+      const answer = await window.AskAi.ask(
+        { page: board.pageName(), box, boxes: stops.map(s => s.name), question: q, earlier: window.AskAi.log(pageId) },
+        partial => { if (mine !== asking) throw new Error("dropped"); say.textContent = partial; });
+      if (mine !== asking) return;
+      window.AskAi.remember(pageId, { q, a: answer, box: box.name, model: m.label, at: new Date().toISOString() });
+      extra = { ids: box.ids, name: box.name, say: answer, box, model: m.label };
+      tell(0);
+    } catch (error) {
+      if (mine !== asking) return;
+      extra = { ids: box.ids, name: box.name, say: error.message, box, model: m.label };
+      state = "waiting";
+      show();
+    }
+  }
+  function showLog() {
+    const entries = window.AskAi.log(pageId);
+    silence();
+    state = "waiting";
+    say.textContent = entries.length ? "" : "No questions on this page yet.";
+    for (const e of entries.slice().reverse()) {
+      const q = el("p"), a = el("p");
+      q.style.fontWeight = "700";
+      q.textContent = (e.box ? e.box + ": " : "") + e.q;
+      a.textContent = e.a + " (" + e.model + ")";
+      say.append(q, a);
+    }
+    say.scrollTop = 0;
+    hint.textContent = 'Say "repeat" to go back to the box.';
+  }
+
   const numberOf = stop => (stop.ids.length ? board.numberOf(stop.ids[0]) : "");
   function show() {
     const stop = current(), number = numberOf(stop);
     title.textContent = stop.ids.length ? "Box " + number + (stop.name ? " · " + stop.name : "") : "This page";
-    pos.textContent = extra ? "asked for" : at + " of " + (stops.length - 1);
+    pos.textContent = extra ? (extra.model ? "AI" : "asked for") : at + " of " + (stops.length - 1);
     say.textContent = stop.say;
     play.textContent = state === "speaking" ? "⏸ Stop" : "▶ Resume";
     back.disabled = !extra && at === 0;
@@ -107,6 +190,7 @@
   // Tells the current stop, from the sentence "from".
   function tell(from) {
     if (board.pageId() !== pageId) return stopTour(false);
+    asking++; // moving on: an answer still on its way is not wanted any more
     silence();
     piece = from || 0;
     state = "speaking";
@@ -140,6 +224,7 @@
     else if (command.type === "next") { if (extra || at < stops.length - 1) goTo(at + 1); }
     else if (command.type === "back") goTo(extra ? at : at - 1);
     else if (command.type === "explain") explain(command.name);
+    else if (command.type === "ask") askAi(command.question);
     else if (command.type === "end") stopTour(true);
   }
 
@@ -212,6 +297,7 @@
     showMic();
     const text = await noteOf(pageId);
     if (bar.hidden || board.pageId() !== pageId) return;
+    openAsk(false);
     note = text;
     const built = window.TourScript.build(board.items(), note, board.pageName(), board.numbers());
     if (!built.length) { say.textContent = "There is nothing to explain on this page yet. Add boxes, or a note."; return; }
@@ -221,6 +307,7 @@
     goTo(0);
   }
   function stopTour(restore) {
+    asking++;
     silence();
     deafen();
     bar.hidden = true;
@@ -233,6 +320,20 @@
   }
 
   startBtn.addEventListener("click", startTour);
+  askBtn.addEventListener("click", () => openAsk(panel.hidden));
+  send.addEventListener("click", () => askAi(question.value));
+  modelPick.addEventListener("change", () => { window.AskAi.choose(modelPick.value); showKey(!window.AskAi.hasKey(window.AskAi.chosen().provider)); });
+  keyBtn.addEventListener("click", () => showKey(keyRow.hidden));
+  keySave.addEventListener("click", () => {
+    if (!keyInput.value.trim()) return;
+    window.AskAi.setKey(window.AskAi.chosen().provider, keyInput.value);
+    keyInput.value = "";
+    showKey(false);
+    hint.textContent = "Key saved in this browser.";
+  });
+  logBtn.addEventListener("click", showLog);
+  // typing here must not run the board's keyboard shortcuts
+  panel.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter") (e.target === keyInput ? keySave : send).click(); });
   end.addEventListener("click", () => stopTour(true));
   next.addEventListener("click", () => obey({ type: "next" }));
   back.addEventListener("click", () => obey({ type: "back" }));
