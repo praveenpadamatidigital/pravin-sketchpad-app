@@ -242,8 +242,15 @@
     const stop = current();
     if (!stop) return;
     const box = bar.getBoundingClientRect(), side = box.left > window.innerWidth / 3;
-    board.highlight(stop.ids, { right: side ? box.left - 8 : window.innerWidth, bottom: side ? window.innerHeight : box.top - 8 });
+    const free = { right: side ? box.left - 8 : window.innerWidth, bottom: side ? window.innerHeight : box.top - 8 };
+    // Move the view only for another box or another screen layout. show() also runs when nothing moved (the voice
+    // finished, an answer came), and the zoom the reader chose must stay then.
+    const spot = JSON.stringify([pageId, stop.ids, free, window.innerWidth, window.innerHeight]);
+    if (spot === placed) return;
+    placed = spot;
+    board.highlight(stop.ids, free);
   }
+  let placed = ""; // what the view was last brought to; cleared when the tour starts
   // The guide for open models, and the CONTEXT.md of this page's folder, are fetched in the background when the
   // chat opens and sent with every question. The line in the panel says what was loaded, or why not.
   let guide = "", folderNotes = "", pageFile = "", guidePage = null, guideLoad = Promise.resolve();
@@ -588,6 +595,7 @@
     const built = window.TourScript.build(board.items(), note, board.pageName(), board.numbers());
     if (!built.length) { say.textContent = "There is nothing to explain on this page yet. Add boxes, or a note."; return; }
     stops = built;
+    placed = "";
     keepScreenOn();
     listen();
     if (!chat) return goTo(0);
