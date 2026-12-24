@@ -1867,7 +1867,7 @@
     c.restore();
   }
   // The shapes the tutor is talking about (js/tour.js): an orange frame around each.
-  let tourIds = [];
+  let tourIds = [], touring = false; // while touring, every box shows its number, so that it can be asked for
   function drawTourHighlight(c) {
     const pulse = 0.55 + 0.45 * Math.abs(Math.sin(performance.now() / 450)), gap = 8 / zoom;
     c.save();
@@ -2722,7 +2722,7 @@
 
         if (!(inlineEdit && inlineEdit.id === item.id)) {
           // While the voice numbers show, the auto-number of the box is hidden: two numbers on one box are confusing.
-          const showsVoiceNumber = numbersShown && !target;
+          const showsVoiceNumber = (numbersShown || touring) && !target;
           const prefix = item.stepNum !== null && item.stepNum !== undefined && !showsVoiceNumber ? item.stepNum + ". " : "";
           const isGroup = shape === "group";
           const hasText = !!item.label.trim();
@@ -2800,7 +2800,7 @@
       c.lineJoin = "round";
       c.stroke();
     }
-    if (!target) { drawResizeHandles(c, accent); drawCurveHandle(c); drawArrowEndpoints(c, accent); if (flash) drawFlash(c); if (tourIds.length) drawTourHighlight(c); if (numbersShown) drawNumbers(c); }
+    if (!target) { drawResizeHandles(c, accent); drawCurveHandle(c); drawArrowEndpoints(c, accent); if (flash) drawFlash(c); if (tourIds.length) drawTourHighlight(c); if (numbersShown || touring) drawNumbers(c); }
     c.restore();
     if (!target) { updateCtxMenu(); if (inlineEdit) positionInlineEditor(); }
   }
@@ -5154,6 +5154,16 @@
     pageId: () => pages[activePageIndex].id,
     pageName: () => pages[activePageIndex].name,
     saveView: () => ({ zoom, panX, panY }),
+    start: () => {
+      if (inlineEdit) commitInlineEdit();
+      window.__sketchpadTour.quiet(); // the tour needs the microphone and the voice for itself
+      touring = true;
+      renderBoard();
+    },
+    finish: () => { touring = false; tourIds = []; clearInterval(tourPulse); renderBoard(); },
+    numbers: () => new Map(window.VoiceBox.numbering(items).map(n => [n.item.id, n.number])),
+    numberOf: id => numberOf(items.find(i => i.id === id)),
+    find: name => window.VoiceBox.find(name, items, selectedId),
     restoreView: v => { zoom = v.zoom; panX = v.panX; panY = v.panY; showZoom(); },
     closeMenu: () => {
       const menu = document.getElementById("menuBtn");
@@ -6304,6 +6314,12 @@
       rec.stop(!(opts && opts.cancel));
     }
   }
+
+  window.__sketchpadTour.quiet = () => {
+    if (voiceTyping) voiceTyping.stop();
+    if (listening) { stopListening({ cancel: true }); voiceStatus.hidden = true; }
+    stopReading();
+  };
 
   // typing: set only by voice typing. The words then go to typing.onText() instead of being run as a command.
   async function startWhisperRecording(targetMode, typing) {

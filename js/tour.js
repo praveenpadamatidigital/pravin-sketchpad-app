@@ -1,7 +1,8 @@
 /*
  * tour.js
- * One job: the tutor. The "Tour" button explains the open page stop by stop: it speaks, shows the words, and lights up the
- * shape it is talking about. The words come from js/tour-script.js. It changes nothing on the board.
+ * One job: the tutor. The "Tour" button explains the open page box by box: it speaks, shows the words, lights the box up,
+ * and then waits. Buttons and spoken words drive it: stop, resume, repeat, next, back, "explain 1.3.1", end tour.
+ * The words come from js/tour-script.js. It changes nothing on the board.
  *
  * It uses the voice of the device (speechSynthesis): no AI, no tokens, no network after the note is loaded.
  * window.__sketchpadTour (in index.html) gives the shapes, the page and the view.
@@ -18,42 +19,47 @@
   style.textContent =
     ".tour-bar{position:fixed;z-index:1200;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));max-width:720px;margin:0 auto;" +
     "padding:10px;border-radius:14px;border:2px solid #E07B10;background:var(--bg-elevated);color:var(--text-primary);box-shadow:0 10px 30px rgba(0,0,0,.45)}" +
-    ".tour-bar[hidden]{display:none}.tour-say{max-height:22vh;overflow-y:auto;font-size:15px;line-height:1.45;margin-bottom:8px}" +
-    ".tour-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.tour-row .btn,.tour-row select{min-height:44px;padding:4px 12px}" +
-    ".tour-pos{margin-left:auto;font-size:12px;color:var(--text-tertiary)}";
+    ".tour-bar[hidden]{display:none}.tour-head{display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:700;color:#E07B10;margin-bottom:4px}" +
+    ".tour-say{max-height:22vh;overflow-y:auto;font-size:16px;line-height:1.45;margin-bottom:6px}.tour-hint{font-size:12px;color:var(--text-tertiary);margin-bottom:8px}" +
+    ".tour-row{display:flex;gap:6px;margin-top:6px}.tour-row .btn{flex:1;min-height:44px;padding:4px 6px;white-space:nowrap}.tour-row select{min-height:44px}" +
+    // the board's own microphone and tool buttons would take the microphone away from the tour, and cover its bar
+    "body.tour-on :is(#voicePageBtn,#voiceTypingBtn,#voiceStatus,#qtFab){display:none !important}";
   document.head.appendChild(style);
 
+  const el = (tag, className) => { const e = document.createElement(tag); if (className) e.className = className; return e; };
   const button = (text, name) => {
-    const b = document.createElement("button");
+    const b = el("button", "btn");
     b.type = "button";
-    b.className = "btn";
     b.textContent = text;
     b.title = name || text;
     return b;
   };
-  const startBtn = button("▶ Tour", "The tutor explains this page, step by step");
+  const startBtn = button("▶ Tour", "The tutor explains this page, box by box");
   startBtn.id = "tourBtn";
   startBtn.style.borderColor = "#E07B10";
   toolbar.prepend(startBtn);
 
-  const bar = document.createElement("div"), say = document.createElement("div"), row = document.createElement("div");
-  bar.className = "tour-bar";
+  const bar = el("div", "tour-bar"), head = el("div", "tour-head"), title = el("span"), pos = el("span");
+  const say = el("div", "tour-say"), hint = el("div", "tour-hint"), main = el("div", "tour-row"), more = el("div", "tour-row");
   bar.hidden = true;
-  say.className = "tour-say";
   say.setAttribute("aria-live", "polite");
-  row.className = "tour-row";
-  const back = button("⏮ Back"), play = button("⏸ Pause"), next = button("Next ⏭"), mute = button("🔊", "Voice on or off");
-  const end = button("✕ End"), pos = document.createElement("span"), speed = document.createElement("select");
-  speed.className = "btn";
+  const back = button("⏮ Back"), play = button("⏸ Stop"), again = button("↻ Repeat"), next = button("Next ⏭");
+  const mic = button("🎤 Listening", "Voice commands on or off"), mute = button("🔊", "Voice of the tutor on or off"), end = button("✕ End");
+  const speed = el("select", "btn");
   speed.title = "Speed";
   speed.innerHTML = '<option value="0.8">Slow</option><option value="1" selected>Normal</option><option value="1.2">Fast</option>';
-  pos.className = "tour-pos";
-  row.append(back, play, next, speed, mute, end, pos);
-  bar.append(say, row);
+  head.append(title, pos);
+  main.append(back, play, again, next);
+  more.append(mic, speed, mute, end);
+  bar.append(head, say, hint, main, more);
   app.appendChild(bar);
 
-  let stops = [], at = 0, paused = false, muted = false, finished = false, run = 0, timer = null, pageId = null, view = null, wake = null;
+  // stops: the walk through the page. extra: one box asked for by name, told on the side; "resume" goes back to the walk.
+  let stops = [], at = 0, extra = null, piece = 0, note = "";
+  let state = "idle"; // speaking | waiting (told, waiting for the user) | stopped (cut off by the user) | idle
+  let muted = false, run = 0, timer = null, pageId = null, view = null, wake = null;
 
+  const current = () => extra || stops[at];
   const canSpeak = () => !!(window.speechSynthesis && window.SpeechSynthesisUtterance);
   // Every new stop, pause or end makes a new "run", so that late events of the voice before it are ignored.
   function silence() {
@@ -61,51 +67,126 @@
     clearTimeout(timer);
     if (canSpeak()) window.speechSynthesis.cancel();
   }
-  // Says the pieces one after the other. A timer moves on where the device has no voice or never reports the end.
-  function speak(parts, i, mine, done) {
+  // Says the pieces of the stop one after the other. A timer moves on where the device has no voice or never reports the end.
+  function speak(parts, mine) {
     if (mine !== run) return;
-    if (i >= parts.length) return done();
+    if (piece >= parts.length) { state = "waiting"; piece = 0; show(); return; }
     let moved = false;
-    const go = () => { if (moved || mine !== run) return; moved = true; clearTimeout(timer); speak(parts, i + 1, mine, done); };
-    const reading = parts[i].split(/\s+/).length * 420 / +speed.value + 900;
+    const go = () => { if (moved || mine !== run) return; moved = true; clearTimeout(timer); piece++; speak(parts, mine); };
+    const reading = parts[piece].split(/\s+/).length * 420 / +speed.value + 900;
+    speaking = parts[piece].toLowerCase();
     if (muted || !canSpeak()) { timer = setTimeout(go, reading); return; }
-    const u = new SpeechSynthesisUtterance(parts[i]);
+    const u = new SpeechSynthesisUtterance(parts[piece]);
     u.lang = "en-IN";
     u.rate = +speed.value;
     u.onend = go;
-    // the microphone or another reader stopped the voice: wait for Resume, do not run ahead silently
-    u.onerror = e => { if (mine === run && /interrupted|canceled|not-allowed/.test(e.error)) pause(true); else go(); };
+    // another reader stopped the voice: wait for Resume, do not run ahead silently
+    u.onerror = e => { if (mine === run && /interrupted|canceled|not-allowed/.test(e.error)) stopSpeaking(); else go(); };
     window.speechSynthesis.speak(u);
     timer = setTimeout(() => { if (mine !== run) return; window.speechSynthesis.cancel(); go(); }, reading * 2 + 4000);
   }
+  let speaking = ""; // the words being said now
 
+  const numberOf = stop => (stop.ids.length ? board.numberOf(stop.ids[0]) : "");
   function show() {
-    const stop = stops[at];
+    const stop = current(), number = numberOf(stop);
+    title.textContent = stop.ids.length ? "Box " + number + (stop.name ? " · " + stop.name : "") : "This page";
+    pos.textContent = extra ? "asked for" : at + " of " + (stops.length - 1);
     say.textContent = stop.say;
-    say.scrollTop = 0;
-    pos.textContent = "Stop " + (at + 1) + " of " + stops.length;
-    back.disabled = at === 0;
-    play.textContent = finished ? "↻ Replay" : paused ? "▶ Resume" : "⏸ Pause";
+    play.textContent = state === "speaking" ? "⏸ Stop" : "▶ Resume";
+    back.disabled = !extra && at === 0;
+    const last = !extra && at === stops.length - 1;
+    next.disabled = last;
+    hint.textContent = state === "speaking" ? 'Say "stop", or tap Stop.'
+      : state === "stopped" ? 'Stopped. Say "resume" or "repeat".'
+      : extra ? 'Say "resume" to go back to the tour, or "explain" and a number.'
+      : last ? 'That was the last box. Say "repeat", "back" or "end tour".'
+      : 'Say "next", "repeat", "back", or "explain" and a number.';
     board.highlight(stop.ids, bar.offsetHeight);
   }
-  function goTo(i) {
+  // Tells the current stop, from the sentence "from".
+  function tell(from) {
     if (board.pageId() !== pageId) return stopTour(false);
     silence();
-    finished = false;
-    at = Math.max(0, Math.min(stops.length - 1, i));
+    piece = from || 0;
+    state = "speaking";
+    say.scrollTop = 0;
     show();
-    if (paused) return;
-    const mine = run;
-    speak(window.TourScript.pieces(stops[at].say), 0, mine, () => {
-      if (at === stops.length - 1) { finished = true; show(); return; }
-      timer = setTimeout(() => { if (mine === run) goTo(at + 1); }, 600);
-    });
+    speak(window.TourScript.pieces(current().say), run);
   }
-  function pause(on) {
-    paused = on;
-    if (on) { silence(); show(); } else goTo(at);
+  const goTo = i => { extra = null; at = Math.max(0, Math.min(stops.length - 1, i)); tell(0); };
+  function stopSpeaking() {
+    silence();
+    state = "stopped";
+    show();
+  }
+  function resume() {
+    if (state === "stopped") return tell(piece);
+    if (state !== "waiting") return;
+    if (extra) goTo(at); else if (at < stops.length - 1) goTo(at + 1);
+  }
+  function explain(name) {
+    const item = board.find(name) || window.TourScript.findByName(name, board.items());
+    if (!item) { hint.textContent = 'I could not find one box called "' + name + '". Say its number.'; return; }
+    const i = stops.findIndex(s => s.ids[0] === item.id);
+    extra = i >= 0 ? Object.assign({}, stops[i]) : window.TourScript.explain(item, board.items(), note);
+    tell(0);
+  }
+  function obey(command) {
+    if (!stops.length) return;
+    if (command.type === "stop") { if (state === "speaking") stopSpeaking(); }
+    else if (command.type === "resume") resume();
+    else if (command.type === "repeat") tell(0);
+    else if (command.type === "next") { if (extra || at < stops.length - 1) goTo(at + 1); }
+    else if (command.type === "back") goTo(extra ? at : at - 1);
+    else if (command.type === "explain") explain(command.name);
+    else if (command.type === "end") stopTour(true);
   }
 
+  // ---------- listening ----------
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let listener = null, micOn = !!Recognition, restart = null;
+  // The microphone also hears the tutor. A command word that is in the sentence being said is taken for an echo.
+  const isEcho = text => state === "speaking" && !muted && speaking.includes(text.toLowerCase().trim());
+  function listen() {
+    clearTimeout(restart);
+    if (!micOn || bar.hidden || listener) return;
+    const r = listener = new Recognition();
+    r.lang = "en-IN";
+    r.continuous = true;
+    r.interimResults = true;
+    let used = -1; // the result already obeyed
+    r.onresult = ev => {
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        if (i <= used) continue;
+        const heard = ev.results[i][0].transcript.trim();
+        // While the tutor talks, its voice and the user's run together: "stop" as the latest word is enough.
+        if (state === "speaking" && /\bstop\W*$/i.test(heard) && !isEcho("stop")) { used = i; stopSpeaking(); continue; }
+        if (!ev.results[i].isFinal) continue;
+        const command = window.TourScript.command(heard);
+        // "stop" said alone is always obeyed: missing it is worse than one stop too many.
+        if (command && (command.type === "stop" || !isEcho(heard))) { used = i; obey(command); }
+      }
+    };
+    r.onerror = ev => {
+      if (ev.error === "not-allowed" || ev.error === "service-not-allowed") { micOn = false; showMic(); hint.textContent = "The microphone is blocked. Use the buttons."; }
+    };
+    // Phones stop listening after a pause: start again while the tour is open.
+    r.onend = () => { if (listener === r) listener = null; restart = setTimeout(listen, 250); };
+    try { r.start(); } catch (_) { listener = null; }
+  }
+  function deafen() {
+    clearTimeout(restart);
+    const r = listener;
+    listener = null;
+    if (r) { r.onend = r.onresult = null; try { r.abort(); } catch (_) {} }
+  }
+  function showMic() {
+    mic.textContent = micOn ? "🎤 Listening" : "🎤 Off";
+    mic.disabled = !Recognition;
+  }
+
+  // ---------- start and end ----------
   async function keepScreenOn() {
     try { wake = navigator.wakeLock ? await navigator.wakeLock.request("screen") : null; } catch (_) { wake = null; }
   }
@@ -122,40 +203,45 @@
     if (canSpeak()) { window.speechSynthesis.cancel(); window.speechSynthesis.speak(new SpeechSynthesisUtterance(" ")); }
     pageId = board.pageId();
     view = board.saveView();
-    stops = [{ ids: [], say: "Loading the note of this page…" }];
-    at = 0; paused = true; finished = false;
-    bar.hidden = false;
+    board.start();
     board.closeMenu();
-    show();
-    const note = await noteOf(pageId);
+    stops = []; extra = null; at = 0; state = "idle";
+    title.textContent = "Tour"; pos.textContent = ""; say.textContent = "Loading the note of this page…"; hint.textContent = "";
+    document.body.classList.add("tour-on");
+    bar.hidden = false;
+    showMic();
+    const text = await noteOf(pageId);
     if (bar.hidden || board.pageId() !== pageId) return;
-    const built = window.TourScript.build(board.items(), note, board.pageName());
+    note = text;
+    const built = window.TourScript.build(board.items(), note, board.pageName(), board.numbers());
     if (!built.length) { say.textContent = "There is nothing to explain on this page yet. Add boxes, or a note."; return; }
     stops = built;
-    paused = false;
     keepScreenOn();
+    listen();
     goTo(0);
   }
   function stopTour(restore) {
     silence();
+    deafen();
     bar.hidden = true;
-    stops = [];
+    stops = []; extra = null; state = "idle";
+    document.body.classList.remove("tour-on");
     if (wake) { wake.release().catch(() => {}); wake = null; }
-    board.highlight([], 0);
+    board.finish();
     if (restore && view) board.restoreView(view);
     view = null;
   }
 
   startBtn.addEventListener("click", startTour);
   end.addEventListener("click", () => stopTour(true));
-  next.addEventListener("click", () => goTo(at + 1));
-  back.addEventListener("click", () => goTo(at - 1));
-  play.addEventListener("click", () => {
-    if (finished) { paused = false; goTo(0); } else pause(!paused);
-  });
-  mute.addEventListener("click", () => { muted = !muted; mute.textContent = muted ? "🔇" : "🔊"; if (!paused && !finished) goTo(at); });
-  speed.addEventListener("change", () => { if (!paused && !finished) goTo(at); });
+  next.addEventListener("click", () => obey({ type: "next" }));
+  back.addEventListener("click", () => obey({ type: "back" }));
+  again.addEventListener("click", () => obey({ type: "repeat" }));
+  play.addEventListener("click", () => obey({ type: state === "speaking" ? "stop" : "resume" }));
+  mute.addEventListener("click", () => { muted = !muted; mute.textContent = muted ? "🔇" : "🔊"; if (state === "speaking") tell(piece); });
+  mic.addEventListener("click", () => { micOn = !micOn; showMic(); if (micOn) listen(); else deafen(); });
+  speed.addEventListener("change", () => { if (state === "speaking") tell(piece); });
   // Another page was opened: the tour belongs to the old one.
   setInterval(() => { if (!bar.hidden && board.pageId() !== pageId) stopTour(false); }, 700);
-  window.addEventListener("pagehide", () => { if (!bar.hidden) silence(); });
+  window.addEventListener("pagehide", () => { if (!bar.hidden) { silence(); deafen(); } });
 })();
