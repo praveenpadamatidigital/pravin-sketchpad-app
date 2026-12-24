@@ -14,7 +14,7 @@
   const SECRET_FILE = /(^|\/)(\.env[^/]*|[^/]*\.(pem|key|pfx|p12)|[^/]*(secret|credential)[^/]*)$|(^|\/)(certs|\.git|node_modules)\//i;
   const SECRET_LINE = /gsk_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{30,}|sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|PRIVATE KEY|(password|api[_-]?key|secret|token)["']?\s*[:=]\s*["'][^"']{6,}/i;
   const MAX_FILE = 300000, MAX_FILES = 200, PIECE = 900;
-  const GUIDE_FILE = /(^|\/)OPEN-MODEL-GUIDE\.md$/i, GUIDE_LIMIT = 2500; // always sent, outside the matching
+  const GUIDE_FILE = /(^|\/)OPEN-MODEL-GUIDE\.md$/i, GUIDE_LIMIT = 4000; // always sent, outside the matching
   const COMMON = /^(the|and|for|with|this|that|what|why|how|does|can|you|are|from|about|file|files|folder|please|explain|tell|review)$/;
 
   let files = []; // [{ name, text }]
