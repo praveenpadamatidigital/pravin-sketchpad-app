@@ -142,6 +142,7 @@
 
   // The spoken commands of the tour. Only a whole, short sentence counts, so that talk around the phone does nothing.
   const COMMANDS = [
+    ["quiet", /^(stop (talking|listening|the conversation|conversation)|end (the )?conversation)$/],
     ["stop", /^(stop|pause|wait|stop it|stop please|hold on)$/],
     ["resume", /^(resume|continue|go on|carry on|start again)$/],
     ["repeat", /^(repeat|repeat that|repeat it|again|say (it |that )?again|once more)$/],
@@ -157,6 +158,13 @@
     if (question) return { type: "ask", question: question[1] };
     const jump = text.match(/^(?:can you )?(?:explain|jump to|go to|show me|tell me about)\s+(.{1,60})$/);
     return jump ? { type: "explain", name: jump[1] } : null;
+  }
+
+  // Hands-free talk: is this the tutor's own voice coming back through the microphone? Most of its words are in what was said.
+  function echoes(heard, said) {
+    const words = text => String(text || "").toLowerCase().match(/[a-z0-9]+/g) || [];
+    const mine = new Set(words(said)), list = words(heard);
+    return list.length > 0 && list.filter(w => mine.has(w)).length / list.length >= 0.75;
   }
 
   // Long text is spoken in pieces: some phone and Chrome voices stop in the middle of a long one.
@@ -175,7 +183,7 @@
     return result.map(p => p.trim()).filter(Boolean);
   }
 
-  const TourScript = { build, explain, findByName, command, sections, plain, pieces };
+  const TourScript = { build, explain, findByName, command, echoes, sections, plain, pieces };
   if (typeof module !== "undefined") module.exports = TourScript;
   else window.TourScript = TourScript;
 })();
