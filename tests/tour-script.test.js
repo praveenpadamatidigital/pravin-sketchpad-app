@@ -26,4 +26,7 @@ assert.strictEqual(T.command("we should stop the server next week"), null, "a lo
 assert.strictEqual(T.pieces("A. ".repeat(100)).every(p => p.length <= 180), true);
 assert.strictEqual(T.findByName("chat api", items).id, "c");
 assert.strictEqual(T.findByName("unicorn", items), null);
+assert.strictEqual(T.command("stop talking").type, "quiet");
+assert.strictEqual(T.echoes("the reply is streamed word by word", "The reply is streamed, word by word."), true);
+assert.strictEqual(T.echoes("what happens if it fails", "The reply is streamed, word by word."), false);
 console.log("tour-script: all passed");

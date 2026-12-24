@@ -44,6 +44,9 @@
     // the question box and Send never scroll out of sight
     ".tour-send{position:sticky;bottom:-8px;padding:6px 0;background:var(--bg-elevated);flex-wrap:nowrap}.tour-ask .tour-row .btn.send{min-width:88px;font-size:15px;font-weight:700;background:#E07B10;border-color:#E07B10;color:#111}" +
     "@media (max-height:560px){.tour-bar.chatting .tour-more,.tour-bar.chatting .tour-say{min-height:0}.tour-bar.chatting .tour-more{display:none}}" +
+    ".tour-ask .tour-row .btn.talk{flex:1 1 100%;min-height:52px;font-size:17px;font-weight:700;border-color:#E07B10}.tour-ask .btn.talk.on{background:#E07B10;color:#111}" +
+    // while talking, the line that says "listening" or "speaking" is the one to watch
+    ".tour-bar.talking .tour-hint{display:block;font-size:14px;font-weight:700;color:#E07B10}" +
     "body.tour-on :is(#voicePageBtn,#voiceTypingBtn,#voiceStatus,#qtFab){display:none !important}";
   document.head.appendChild(style);
 
@@ -84,6 +87,8 @@
   const modelPick = el("select"), keyBtn = button("Key"), keyInput = el("input"), keySave = button("Save key");
   const question = el("textarea"), send = button("Send ➤", "Send the question (Enter)"), about = el("div", "tour-about");
   const setup = el("div", "tour-setup"), setupTitle = el("b");
+  const talkRow = el("div", "tour-row"), talkBtn = button("🎙 Talk", "Speak with the AI, hands free");
+  talkRow.append(talkBtn);
   window.AskAi.models().forEach(m => modelPick.add(new Option(m.label, m.id)));
   modelPick.value = window.AskAi.chosen().id;
   modelPick.title = "AI model";
@@ -92,10 +97,21 @@
   question.placeholder = 'Type a question, or say "ask …"';
   question.rows = 2;
   askRow.append(question, send);
+  talkBtn.classList.add("talk");
   modelRow.append(modelPick, keyBtn);
+  // the voice that reads aloud: the tour and the answers
+  const voiceRow = el("div", "tour-row"), voicePick = el("select"), tryBtn = button("▶ Test", "Hear this voice");
+  voicePick.title = "Voice that reads aloud";
+  function fillVoices() {
+    voicePick.replaceChildren(...window.Voices.list().map(v => new Option(v.label, v.id)));
+    voicePick.value = window.Voices.chosen();
+  }
+  fillVoices();
+  window.Voices.changed(fillVoices); // the device reports its voices a moment after the page opens
+  voiceRow.append(voicePick, tryBtn);
   keyRow.append(keyInput, keySave);
   setup.append(setupTitle, about, keyRow);
-  panel.append(setup, modelRow, askRow); // the question box is last: it stays at the bottom, like a chat
+  panel.append(setup, talkRow, voiceRow, modelRow, askRow); // the question box is last: it stays at the bottom, like a chat
   askRow.classList.add("tour-send");
   send.classList.add("send");
   question.enterKeyHint = "send";
@@ -105,35 +121,37 @@
   app.appendChild(bar);
 
   // stops: the walk through the page. extra: one box asked for by name, told on the side; "resume" goes back to the walk.
+  let talking = false, busy = false, saidUntil = 0, lastSaid = ""; // hands-free talk with the AI
   let stops = [], at = 0, extra = null, piece = 0, note = "";
   let state = "idle"; // speaking | waiting (told, waiting for the user) | stopped (cut off by the user) | idle
   let muted = false, run = 0, timer = null, pageId = null, view = null, wake = null;
 
   const current = () => extra || stops[at];
-  const canSpeak = () => !!(window.speechSynthesis && window.SpeechSynthesisUtterance);
+  const canSpeak = () => window.Voices.supported();
   // Every new stop, pause or end makes a new "run", so that late events of the voice before it are ignored.
   function silence() {
     run++;
     clearTimeout(timer);
-    if (canSpeak()) window.speechSynthesis.cancel();
+    window.Voices.stop();
   }
   // Says the pieces of the stop one after the other. A timer moves on where the device has no voice or never reports the end.
   function speak(parts, mine) {
     if (mine !== run) return;
-    if (piece >= parts.length) { state = "waiting"; piece = 0; show(); return; }
+    if (piece >= parts.length) {
+      state = "waiting"; piece = 0; saidUntil = Date.now(); show();
+      // a fresh listener, so that the tail of the tutor's own voice is not taken for a question
+      if (talking) { deafen(); restart = setTimeout(listen, 300); }
+      return;
+    }
     let moved = false;
     const go = () => { if (moved || mine !== run) return; moved = true; clearTimeout(timer); piece++; speak(parts, mine); };
     const reading = parts[piece].split(/\s+/).length * 420 / +speed.value + 900;
     speaking = parts[piece].toLowerCase();
+    lastSaid = parts.join(" ");
     if (muted || !canSpeak()) { timer = setTimeout(go, reading); return; }
-    const u = new SpeechSynthesisUtterance(parts[piece]);
-    u.lang = "en-IN";
-    u.rate = +speed.value;
-    u.onend = go;
     // another reader stopped the voice: wait for Resume, do not run ahead silently
-    u.onerror = e => { if (mine === run && /interrupted|canceled|not-allowed/.test(e.error)) stopSpeaking(); else go(); };
-    window.speechSynthesis.speak(u);
-    timer = setTimeout(() => { if (mine !== run) return; window.speechSynthesis.cancel(); go(); }, reading * 2 + 4000);
+    window.Voices.speak(parts[piece], { rate: +speed.value, onend: go, onerror: cut => { if (mine !== run) return; if (cut) stopSpeaking(); else go(); } });
+    timer = setTimeout(() => { if (mine !== run) return; window.Voices.stop(); go(); }, reading * 2 + 4000);
   }
   let speaking = ""; // the words being said now
 
@@ -189,6 +207,8 @@
     board.highlight(stop.ids, { right: side ? box.left - 8 : window.innerWidth, bottom: side ? window.innerHeight : box.top - 8 });
   }
   function openAsk(open) {
+    keyRow.hidden = false;
+    if (!open && talking) talking = false;
     panel.hidden = !open;
     bar.classList.toggle("chatting", open);
     showKey(open && !window.AskAi.hasKey(window.AskAi.chosen().provider));
@@ -209,20 +229,54 @@
     words({ q, a: "Thinking…" });
     hint.textContent = m.label;
     question.value = "";
+    busy = true;
+    talkState();
     try {
       const answer = await window.AskAi.ask(
         { page: board.pageName(), box, boxes: stops.map(s => s.name), question: q, earlier: window.AskAi.log(pageId) },
         partial => { if (mine !== asking) throw new Error("dropped"); words({ q, a: partial }); });
       if (mine !== asking) return;
+      busy = false;
       window.AskAi.remember(pageId, { q, a: answer, box: box.name, model: m.label, at: new Date().toISOString() });
       extra = { ids: box.ids, name: box.name, say: answer, box, model: m.label };
       tell(0);
     } catch (error) {
       if (mine !== asking) return;
       extra = { ids: box.ids, name: box.name, say: error.message, box, model: m.label };
+      busy = false;
       state = "waiting";
       show();
     }
+  }
+  // ---------- Hands-free talk ----------
+  // Speak, the AI answers aloud, speak again. While the tutor is speaking only commands count ("stop"), because the
+  // microphone also hears the tutor.
+  function talkState() {
+    bar.classList.toggle("talking", talking);
+    talkBtn.classList.toggle("on", talking);
+    talkBtn.textContent = !talking ? "🎙 Talk" : state === "speaking" ? "✋ Interrupt" : "⏹ Stop talking";
+    if (talking) hint.textContent = busy ? "Thinking…" : state === "speaking" ? 'Speaking. Say "stop", or tap Interrupt.' : "Listening. Just speak.";
+  }
+  function setTalk(on) {
+    const m = window.AskAi.chosen();
+    if (on && !Recognition) { say.textContent = "This browser cannot listen. Use Chrome, or type your question."; return; }
+    if (on && !window.AskAi.hasKey(m.provider)) { showKey(true); keyInput.focus(); return; }
+    talking = on;
+    if (on) {
+      if (state === "speaking") stopSpeaking();
+      muted = false; mute.textContent = "🔊";
+      micOn = true; showMic();
+      deafen(); listen();
+    }
+    show();
+  }
+  function talk(heard) {
+    const command = window.TourScript.command(heard);
+    // "explain why it is streamed" is not a box: it is a question
+    if (command && !(command.type === "explain" && !boxNamed(command.name))) return obey(command);
+    const enough = heard.split(/\s+/).length > 1 || /^(why|how)\W*$/i.test(heard);
+    const echo = Date.now() - saidUntil < 2500 && window.TourScript.echoes(heard, lastSaid);
+    if (state !== "speaking" && !busy && enough && !echo) askAi(heard);
   }
   // The words of the window. While Ask AI is open: the whole conversation of this page, newest at the bottom.
   // pending: { q, a } the question being answered now.
@@ -244,6 +298,7 @@
     title.textContent = stop.ids.length ? "Box " + number + (stop.name ? " · " + stop.name : "") : "This page";
     pos.textContent = extra ? (extra.model ? "AI" : "asked for") : at + " of " + (stops.length - 1);
     words();
+    talkState();
     play.textContent = state === "speaking" ? "⏸ Stop" : "▶ Resume";
     back.disabled = !extra && at === 0;
     const last = !extra && at === stops.length - 1;
@@ -258,6 +313,7 @@
   // Tells the current stop, from the sentence "from".
   function tell(from) {
     if (board.pageId() !== pageId) return stopTour(false);
+    busy = false;
     asking++; // moving on: an answer still on its way is not wanted any more
     silence();
     piece = from || 0;
@@ -269,6 +325,7 @@
   const goTo = i => { extra = null; at = Math.max(0, Math.min(stops.length - 1, i)); tell(0); };
   function stopSpeaking() {
     silence();
+    saidUntil = Date.now();
     state = "stopped";
     show();
   }
@@ -277,9 +334,11 @@
     if (state !== "waiting") return;
     if (extra) goTo(at); else if (at < stops.length - 1) goTo(at + 1);
   }
+  const boxNamed = name => board.find(name) || window.TourScript.findByName(name, board.items());
   function explain(name) {
-    const item = board.find(name) || window.TourScript.findByName(name, board.items());
+    const item = boxNamed(name);
     if (!item) { hint.textContent = 'I could not find one box called "' + name + '". Say its number.'; return; }
+    // told on the side
     const i = stops.findIndex(s => s.ids[0] === item.id);
     extra = i >= 0 ? Object.assign({}, stops[i]) : window.TourScript.explain(item, board.items(), note);
     tell(0);
@@ -294,6 +353,7 @@
     else if (command.type === "explain") explain(command.name);
     else if (command.type === "ask") askAi(command.question);
     else if (command.type === "end") stopTour(true);
+    else if (command.type === "quiet") setTalk(false);
   }
 
   // ---------- listening ----------
@@ -301,6 +361,7 @@
   let listener = null, micOn = !!Recognition, restart = null;
   // The microphone also hears the tutor. A command word that is in the sentence being said is taken for an echo.
   const isEcho = text => state === "speaking" && !muted && speaking.includes(text.toLowerCase().trim());
+  const command_ = heard => window.TourScript.command(heard);
   function listen() {
     clearTimeout(restart);
     if (!micOn || bar.hidden || listener) return;
@@ -315,14 +376,23 @@
         const heard = ev.results[i][0].transcript.trim();
         // While the tutor talks, its voice and the user's run together: "stop" as the latest word is enough.
         if (state === "speaking" && /\bstop\W*$/i.test(heard) && !isEcho("stop")) { used = i; stopSpeaking(); continue; }
-        if (!ev.results[i].isFinal) continue;
+        if (!ev.results[i].isFinal) {
+          if (talking && !busy && state !== "speaking") hint.textContent = "Hearing: " + heard;
+          continue;
+        }
+        if (talking) {
+          if (state === "speaking" && (!command_(heard) || (isEcho(heard) && command_(heard).type !== "stop"))) continue;
+          used = i;
+          talk(heard);
+          continue;
+        }
         const command = window.TourScript.command(heard);
         // "stop" said alone is always obeyed: missing it is worse than one stop too many.
         if (command && (command.type === "stop" || !isEcho(heard))) { used = i; obey(command); }
       }
     };
     r.onerror = ev => {
-      if (ev.error === "not-allowed" || ev.error === "service-not-allowed") { micOn = false; showMic(); hint.textContent = "The microphone is blocked. Use the buttons."; }
+      if (ev.error === "not-allowed" || ev.error === "service-not-allowed") { micOn = false; talking = false; showMic(); talkState(); hint.textContent = "The microphone is blocked. Use the buttons."; }
     };
     // Phones stop listening after a pause: start again while the tour is open.
     r.onend = () => { if (listener === r) listener = null; restart = setTimeout(listen, 250); };
@@ -353,7 +423,7 @@
   async function startTour(chat) {
     if (!bar.hidden) { if (chat) { mini = false; layout(); openMore(true); openAsk(true); question.focus(); } return; }
     // Phones only allow speech that starts with a tap, so speak once now, before waiting for the note.
-    if (canSpeak()) { window.speechSynthesis.cancel(); window.speechSynthesis.speak(new SpeechSynthesisUtterance(" ")); }
+    window.Voices.unlock();
     pageId = board.pageId();
     view = board.saveView();
     board.start();
@@ -382,6 +452,8 @@
   }
   function stopTour(restore) {
     asking++;
+    talking = busy = false;
+    talkState();
     silence();
     deafen();
     bar.hidden = true;
@@ -400,7 +472,7 @@
     setupTitle.textContent = "Checking the key…";
     try {
       await window.AskAi.ask({ page: board.pageName(), box: { name: "", say: "test" }, boxes: [], question: "Reply with the single word: ready" }, () => {});
-      setupTitle.textContent = "✓ The key works. Type a question and tap Send.";
+      setupTitle.textContent = "✓ The key works. Tap Talk, or type a question and tap Send.";
       about.replaceChildren();
       keyRow.hidden = true;
     } catch (error) {
@@ -410,6 +482,18 @@
   startBtn.addEventListener("click", () => startTour(false));
   chatBtn.addEventListener("click", () => startTour(true));
   size.addEventListener("click", () => { mini = !mini; layout(); setTimeout(place, 250); });
+  talkBtn.addEventListener("click", () => {
+    if (talking && state === "speaking") stopSpeaking(); // interrupt, and listen
+    else setTalk(!talking);
+  });
+  const sample = () => {
+    if (state === "speaking") return tell(piece); // carry on in the new voice
+    deafen();
+    window.Voices.stop();
+    window.Voices.speak("This is how I sound when I explain your whiteboard.", { rate: +speed.value, onend: listen, onerror: listen });
+  };
+  voicePick.addEventListener("change", () => { window.Voices.choose(voicePick.value); sample(); });
+  tryBtn.addEventListener("click", sample);
   extraBtn.addEventListener("click", () => openMore(more.hidden));
   askBtn.addEventListener("click", () => openAsk(panel.hidden));
   let settle = null;
@@ -437,7 +521,7 @@
   again.addEventListener("click", () => obey({ type: "repeat" }));
   play.addEventListener("click", () => obey({ type: state === "speaking" ? "stop" : "resume" }));
   mute.addEventListener("click", () => { muted = !muted; mute.textContent = muted ? "🔇" : "🔊"; if (state === "speaking") tell(piece); });
-  mic.addEventListener("click", () => { micOn = !micOn; showMic(); if (micOn) listen(); else deafen(); });
+  mic.addEventListener("click", () => { micOn = !micOn; showMic(); if (micOn) listen(); else { deafen(); if (talking) setTalk(false); } });
   speed.addEventListener("change", () => { if (state === "speaking") tell(piece); });
   // Another page was opened: the tour belongs to the old one.
   setInterval(() => { if (!bar.hidden && board.pageId() !== pageId) stopTour(false); }, 700);
