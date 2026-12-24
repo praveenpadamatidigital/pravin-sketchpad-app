@@ -40,6 +40,7 @@
     ".tour-ask[hidden],.tour-ask [hidden]{display:none}.tour-ask{border-top:1px solid var(--border-strong);margin-top:8px}" +
     ".tour-ask :is(textarea,input,select){flex:1;min-width:0;min-height:44px;box-sizing:border-box;padding:6px 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-base);color:var(--text-primary);font:inherit;font-size:16px;line-height:1.4}" +
     ".tour-ask textarea{resize:vertical}.tour-ask .tour-row .btn{flex:0 0 auto;min-width:64px}.tour-ask a{color:var(--accent)}" +
+    ".tour-used{font-size:12px;opacity:.65;margin:0 0 6px}" +
     ".tour-setup{margin-top:8px;padding:8px;border-radius:10px;border:2px solid #E07B10;font-size:13px;line-height:1.45}.tour-about{margin-top:4px}" +
     // the question box and Send never scroll out of sight
     ".tour-send{position:sticky;bottom:-8px;padding:6px 0;background:var(--bg-elevated);flex-wrap:nowrap}.tour-ask .tour-row .btn.send{min-width:88px;font-size:15px;font-weight:700;background:#E07B10;border-color:#E07B10;color:#111}" +
@@ -111,7 +112,38 @@
   voiceRow.append(voicePick, tryBtn);
   keyRow.append(keyInput, keySave);
   setup.append(setupTitle, about, keyRow);
-  panel.append(setup, talkRow, voiceRow, modelRow, askRow); // the question box is last: it stays at the bottom, like a chat
+  // Files and folders to answer from (js/attach.js). The line under the buttons says what goes where.
+  const attachRow = el("div", "tour-row"), filesBtn = button("📎 Files", "Attach notes or code to ask about");
+  const folderBtn = button("📁 Folder", "Attach a folder (on a phone, pick several files instead)"), dropBtn = button("✕ Remove", "Remove all attached files");
+  const attachNote = el("div", "tour-about");
+  const picker = folder => {
+    const input = el("input");
+    input.type = "file";
+    input.multiple = true;
+    input.webkitdirectory = folder;
+    input.hidden = true;
+    input.addEventListener("change", async () => {
+      const result = await window.Attach.add(input.files);
+      input.value = "";
+      showAttached(result.skipped);
+    });
+    return input;
+  };
+  const filePicker = picker(false), folderPicker = picker(true);
+  filesBtn.addEventListener("click", () => filePicker.click());
+  folderBtn.addEventListener("click", () => folderPicker.click());
+  dropBtn.addEventListener("click", () => { window.Attach.clear(); showAttached(0); });
+  folderBtn.hidden = !("webkitdirectory" in filePicker);
+  function showAttached(skipped) {
+    const names = window.Attach.names(), service = window.AskAi.chosen().label.split(":")[0];
+    dropBtn.hidden = !names.length;
+    attachNote.textContent = (names.length ? names.length + (names.length === 1 ? " file" : " files") + " attached: " +
+      names.slice(0, 4).join(", ") + (names.length > 4 ? "…" : "") + ". Matching parts are sent to " + service + " with each question." : "") +
+      (skipped ? " " + skipped + " left out (not a text file, too big, or may hold secrets)." : "");
+  }
+  attachRow.append(filesBtn, folderBtn, dropBtn, filePicker, folderPicker);
+  showAttached(0);
+  panel.append(setup, talkRow, voiceRow, modelRow, attachRow, attachNote, askRow); // the question box is last: it stays at the bottom, like a chat
   askRow.classList.add("tour-send");
   send.classList.add("send");
   question.enterKeyHint = "send";
@@ -231,13 +263,14 @@
     question.value = "";
     busy = true;
     talkState();
+    const files = window.Attach.pick(q, 6000);
     try {
       const answer = await window.AskAi.ask(
-        { page: board.pageName(), box, boxes: stops.map(s => s.name), question: q, earlier: window.AskAi.log(pageId) },
+        { page: board.pageName(), box, boxes: stops.map(s => s.name), question: q, earlier: window.AskAi.log(pageId), attached: files.text },
         partial => { if (mine !== asking) throw new Error("dropped"); words({ q, a: partial }); });
       if (mine !== asking) return;
       busy = false;
-      window.AskAi.remember(pageId, { q, a: answer, box: box.name, model: m.label, at: new Date().toISOString() });
+      window.AskAi.remember(pageId, { q, a: answer, box: box.name, model: m.label, used: files.used, at: new Date().toISOString() });
       extra = { ids: box.ids, name: box.name, say: answer, box, model: m.label };
       tell(0);
     } catch (error) {
@@ -285,7 +318,8 @@
     if (panel.hidden) { say.textContent = stop ? stop.say : ""; return; }
     const line = (className, text) => { const p = el("p", className); p.textContent = text; return p; };
     const entries = window.AskAi.log(pageId);
-    say.replaceChildren(...entries.flatMap(e => [line("tour-q", (e.box ? e.box + ": " : "") + e.q), line("tour-a", e.a)]));
+    say.replaceChildren(...entries.flatMap(e => [line("tour-q", (e.box ? e.box + ": " : "") + e.q), line("tour-a", e.a)]
+      .concat(e.used && e.used.length ? line("tour-used", "From: " + e.used.join(", ")) : [])));
     if (pending) say.append(line("tour-q", pending.q), line("tour-a", pending.a));
     else if (stop && !(stop.model && entries.length && entries[entries.length - 1].a === stop.say)) say.append(line("tour-now", stop.say));
     else if (!entries.length) say.append(line("tour-now", "Ask a question about this box."));
@@ -504,7 +538,7 @@
     settle = setTimeout(place, 200);
   });
   send.addEventListener("click", () => askAi(question.value));
-  modelPick.addEventListener("change", () => { window.AskAi.choose(modelPick.value); showKey(!window.AskAi.hasKey(window.AskAi.chosen().provider)); });
+  modelPick.addEventListener("change", () => { window.AskAi.choose(modelPick.value); showAttached(0); showKey(!window.AskAi.hasKey(window.AskAi.chosen().provider)); });
   keyBtn.addEventListener("click", () => showKey(setup.hidden));
   keySave.addEventListener("click", () => {
     if (!keyInput.value.trim()) return;

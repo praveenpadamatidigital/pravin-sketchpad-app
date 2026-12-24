@@ -32,10 +32,11 @@
   const clearLog = pageId => save(LOG + pageId, "");
 
   // box: { name, say } the box on screen; earlier: the last questions and answers, so that "and why?" is understood
-  function message({ page, box, boxes, question, earlier }) {
+  function message({ page, box, boxes, question, earlier, attached }) {
     const before = (earlier || []).slice(-2).map(e => "Q: " + e.q + "\nA: " + e.a.slice(0, 600)).join("\n");
     return "PAGE: " + page + "\nBOXES ON THE PAGE: " + boxes.filter(Boolean).join(", ").slice(0, 800) +
       "\nNOTES" + (box.name ? " OF THE BOX \"" + box.name + "\"" : "") + ":\n" + box.say.slice(0, NOTE_LIMIT) +
+      (attached ? "\nATTACHED (parts of the user's own files; use them like the notes):\n" + attached : "") +
       (before ? "\nEARLIER:\n" + before : "") + "\nQUESTION: " + question;
   }
 
