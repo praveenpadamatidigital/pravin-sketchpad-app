@@ -246,10 +246,10 @@
   }
   // The guide for open models, and the CONTEXT.md of this page's folder, are fetched in the background when the
   // chat opens and sent with every question. The line in the panel says what was loaded, or why not.
-  let guide = "", folderNotes = "", guidePage = null, guideLoad = Promise.resolve();
+  let guide = "", folderNotes = "", pageFile = "", guidePage = null, guideLoad = Promise.resolve();
   function loadGuide() {
     const page = guidePage = board.pageId();
-    guide = folderNotes = "";
+    guide = folderNotes = pageFile = "";
     guideNote.textContent = "Loading the guide…";
     const fail = why => { if (page === guidePage) { guidePage = null; guideNote.textContent = "✗ Guide not loaded: " + why; } };
     guideLoad = fetch("/api/guide?page=" + encodeURIComponent(page)).then(async r => {
@@ -259,6 +259,7 @@
       if (page !== guidePage) return;
       guide = j.content || "";
       folderNotes = j.context || "";
+      pageFile = j.file || "";
       guideNote.textContent = (guide ? "✓ Guide loaded" : "✗ No OPEN-MODEL-GUIDE.md in your data") +
         (folderNotes ? " · ✓ " + j.folder + " notes" : " · no folder notes here");
     }).catch(() => fail("no connection."));
@@ -297,7 +298,7 @@
       const answer = await window.AskAi.ask(
         { page: board.pageName(), box, boxes: stops.map(s => s.name), question: q, earlier: window.AskAi.log(pageId), attached: files.text,
           guide: files.used.some(n => /OPEN-MODEL-GUIDE\.md$/i.test(n)) ? "" : guide, // not twice
-          folderNotes },
+          folderNotes, pageFile },
         partial => { if (mine !== asking) throw new Error("dropped"); words({ q, a: partial }); });
       if (mine !== asking) return;
       busy = false;
