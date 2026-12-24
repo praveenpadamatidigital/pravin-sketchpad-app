@@ -40,12 +40,13 @@
     ".tour-ask[hidden],.tour-ask [hidden]{display:none}.tour-ask{border-top:1px solid var(--border-strong);margin-top:8px}" +
     ".tour-ask :is(textarea,input,select){flex:1;min-width:0;min-height:44px;box-sizing:border-box;padding:6px 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-base);color:var(--text-primary);font:inherit;font-size:16px;line-height:1.4}" +
     ".tour-ask textarea{resize:vertical}.tour-ask .tour-row .btn{flex:0 0 auto;min-width:64px}.tour-ask a{color:var(--accent)}" +
+    ".tour-ask .tour-row .btn:is([title^='Attach'],[title^='Remove all']){min-width:44px;padding:4px 8px}" +
     ".tour-used{font-size:12px;opacity:.65;margin:0 0 6px}" +
     ".tour-setup{margin-top:8px;padding:8px;border-radius:10px;border:2px solid #E07B10;font-size:13px;line-height:1.45}.tour-about{margin-top:4px}" +
     // the question box and Send never scroll out of sight
     ".tour-send{position:sticky;bottom:-8px;padding:6px 0;background:var(--bg-elevated);flex-wrap:nowrap}.tour-ask .tour-row .btn.send{min-width:88px;font-size:15px;font-weight:700;background:#E07B10;border-color:#E07B10;color:#111}" +
     "@media (max-height:560px){.tour-bar.chatting .tour-more,.tour-bar.chatting .tour-say{min-height:0}.tour-bar.chatting .tour-more{display:none}}" +
-    ".tour-ask .tour-row .btn.talk{flex:1 1 100%;min-height:52px;font-size:17px;font-weight:700;border-color:#E07B10}.tour-ask .btn.talk.on{background:#E07B10;color:#111}" +
+    ".tour-ask .tour-row .btn.talk{min-width:52px;font-size:22px;border-color:#E07B10}.tour-ask .btn.talk.on{background:#E07B10;color:#111}" +
     // while talking, the line that says "listening" or "speaking" is the one to watch
     ".tour-bar.talking .tour-hint{display:block;font-size:14px;font-weight:700;color:#E07B10}" +
     "body.tour-on :is(#voicePageBtn,#voiceTypingBtn,#voiceStatus,#qtFab){display:none !important}";
@@ -88,8 +89,7 @@
   const modelPick = el("select"), keyBtn = button("Key"), keyInput = el("input"), keySave = button("Save key");
   const question = el("textarea"), send = button("Send ➤", "Send the question (Enter)"), about = el("div", "tour-about");
   const setup = el("div", "tour-setup"), setupTitle = el("b");
-  const talkRow = el("div", "tour-row"), talkBtn = button("🎙 Talk", "Speak with the AI, hands free");
-  talkRow.append(talkBtn);
+  const talkBtn = button("☁️", "Talk: speak with the AI, hands free");
   window.AskAi.models().forEach(m => modelPick.add(new Option(m.label, m.id)));
   modelPick.value = window.AskAi.chosen().id;
   modelPick.title = "AI model";
@@ -97,7 +97,7 @@
   keyInput.autocomplete = "off";
   question.placeholder = 'Type a question, or say "ask …"';
   question.rows = 2;
-  askRow.append(question, send);
+  askRow.append(question, talkBtn, send);
   talkBtn.classList.add("talk");
   modelRow.append(modelPick, keyBtn);
   // the voice that reads aloud: the tour and the answers
@@ -113,9 +113,10 @@
   keyRow.append(keyInput, keySave);
   setup.append(setupTitle, about, keyRow);
   // Files and folders to answer from (js/attach.js). The line under the buttons says what goes where.
-  const attachRow = el("div", "tour-row"), filesBtn = button("📎 Files", "Attach notes or code to ask about");
-  const folderBtn = button("📁 Folder", "Attach a folder (on a phone, pick several files instead)"), dropBtn = button("✕ Remove", "Remove all attached files");
+  const filesBtn = button("📎", "Attach notes or code to ask about");
+  const folderBtn = button("📁", "Attach a folder (on a phone, pick several files instead)"), dropBtn = button("✕ Remove", "Remove all attached files");
   const attachNote = el("div", "tour-about");
+  attachNote.style.fontSize = "12px";
   const picker = folder => {
     const input = el("input");
     input.type = "file";
@@ -141,9 +142,11 @@
       names.slice(0, 4).join(", ") + (names.length > 4 ? "…" : "") + ". Matching parts are sent to " + service + " with each question." : "") +
       (skipped ? " " + skipped + " left out (not a text file, too big, or may hold secrets)." : "");
   }
-  attachRow.append(filesBtn, folderBtn, dropBtn, filePicker, folderPicker);
+  modelRow.append(filesBtn, folderBtn, dropBtn, filePicker, folderPicker); // one row with the model, to save room
+  dropBtn.textContent = "✕";
+  [filesBtn, folderBtn, dropBtn].forEach(b => b.setAttribute("aria-label", b.title));
   showAttached(0);
-  panel.append(setup, talkRow, voiceRow, modelRow, attachRow, attachNote, askRow); // the question box is last: it stays at the bottom, like a chat
+  panel.append(setup, voiceRow, modelRow, attachNote, askRow); // the question box is last: it stays at the bottom, like a chat
   askRow.classList.add("tour-send");
   send.classList.add("send");
   question.enterKeyHint = "send";
@@ -297,8 +300,10 @@
   function talkState() {
     bar.classList.toggle("talking", talking);
     talkBtn.classList.toggle("on", talking);
-    talkBtn.textContent = !talking ? "🎙 Talk" : state === "speaking" ? "✋ Interrupt" : "⏹ Stop talking";
-    if (talking) hint.textContent = busy ? "Thinking…" : state === "speaking" ? 'Speaking. Say "stop", or tap Interrupt.' : "Listening. Just speak.";
+    talkBtn.textContent = !talking ? "☁️" : state === "speaking" ? "✋" : "⏹";
+    talkBtn.title = !talking ? "Talk: speak with the AI, hands free" : state === "speaking" ? "Interrupt" : "Stop talking";
+    talkBtn.setAttribute("aria-label", talkBtn.title);
+    if (talking) hint.textContent = busy ? "Thinking…" : state === "speaking" ? 'Speaking. Say "stop", or tap ✋.' : "Listening. Just speak.";
   }
   function setTalk(on) {
     const m = window.AskAi.chosen();
@@ -516,7 +521,7 @@
     setupTitle.textContent = "Checking the key…";
     try {
       await window.AskAi.ask({ page: board.pageName(), box: { name: "", say: "test" }, boxes: [], question: "Reply with the single word: ready" }, () => {});
-      setupTitle.textContent = "✓ The key works. Tap Talk, or type a question and tap Send.";
+      setupTitle.textContent = "✓ The key works. Tap ☁️ to talk, or type a question and tap Send.";
       about.replaceChildren();
       keyRow.hidden = true;
     } catch (error) {
