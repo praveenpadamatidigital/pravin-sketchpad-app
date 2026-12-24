@@ -41,6 +41,7 @@
     ".tour-ask :is(textarea,input,select){flex:1;min-width:0;min-height:44px;box-sizing:border-box;padding:6px 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-base);color:var(--text-primary);font:inherit;font-size:16px;line-height:1.4}" +
     ".tour-ask textarea{resize:vertical}.tour-ask .tour-row .btn{flex:0 0 auto;min-width:64px}.tour-ask a{color:var(--accent)}" +
     ".tour-ask .tour-row .btn:is([title^='Attach'],[title^='Remove all']){min-width:44px;padding:4px 8px}" +
+    ".tour-hearing{opacity:.65;font-style:italic}" +
     ".tour-used{font-size:12px;opacity:.65;margin:0 0 6px}" +
     ".tour-setup{margin-top:8px;padding:8px;border-radius:10px;border:2px solid #E07B10;font-size:13px;line-height:1.45}.tour-about{margin-top:4px}" +
     // the question box and Send never scroll out of sight
@@ -291,7 +292,7 @@
     const files = window.Attach.pick(q, 6000);
     try {
       if (guidePage !== board.pageId()) loadGuide(); // another page, or the last try failed
-      await guideLoad;
+      await Promise.race([guideLoad, new Promise(done => setTimeout(done, 1500))]); // never hold a question up for long
       if (mine !== asking) return;
       const answer = await window.AskAi.ask(
         { page: board.pageName(), box, boxes: stops.map(s => s.name), question: q, earlier: window.AskAi.log(pageId), attached: files.text,
@@ -343,6 +344,14 @@
     const echo = Date.now() - saidUntil < 2500 && window.TourScript.echoes(heard, lastSaid);
     if (state !== "speaking" && !busy && enough && !echo) askAi(heard);
   }
+  // What the microphone is hearing, shown in the conversation as it is spoken. Empty text takes it away.
+  function hearing(text) {
+    let line = say.querySelector(".tour-hearing");
+    if (!text || panel.hidden) { if (line) line.remove(); return; }
+    if (!line) { line = el("p", "tour-q tour-hearing"); say.append(line); }
+    line.textContent = text + " …";
+    say.scrollTop = say.scrollHeight;
+  }
   // The words of the window. While Ask AI is open: the whole conversation of this page, newest at the bottom.
   // pending: { q, a } the question being answered now.
   function words(pending) {
@@ -364,16 +373,18 @@
     title.textContent = stop.ids.length ? "Box " + number + (stop.name ? " · " + stop.name : "") : "This page";
     pos.textContent = extra ? (extra.model ? "AI" : "asked for") : at + " of " + (stops.length - 1);
     words();
-    talkState();
     play.textContent = state === "speaking" ? "⏸ Stop" : "▶ Resume";
     back.disabled = !extra && at === 0;
     const last = !extra && at === stops.length - 1;
     next.disabled = last;
-    hint.textContent = state === "speaking" ? 'Say "stop", or tap Stop.'
+    // in the chat, the tour's voice commands are only in the way
+    hint.textContent = !panel.hidden && state === "waiting" ? "Tap ☁️ to talk, or type below."
+      : state === "speaking" ? 'Say "stop", or tap Stop.'
       : state === "stopped" ? 'Stopped. Say "resume" or "repeat".'
       : extra ? 'Say "resume" to go back to the tour, or "explain" and a number.'
       : last ? 'That was the last box. Say "repeat", "back" or "end tour".'
       : 'Say "next", "repeat", "back", or "explain" and a number.';
+    talkState(); // last, so that "Listening" and "Speaking" are not overwritten by the tour's hint
     place();
   }
   // Tells the current stop, from the sentence "from".
@@ -443,10 +454,11 @@
         // While the tutor talks, its voice and the user's run together: "stop" as the latest word is enough.
         if (state === "speaking" && /\bstop\W*$/i.test(heard) && !isEcho("stop")) { used = i; stopSpeaking(); continue; }
         if (!ev.results[i].isFinal) {
-          if (talking && !busy && state !== "speaking") hint.textContent = "Hearing: " + heard;
+          if (talking && !busy && state !== "speaking") { hint.textContent = "Hearing: " + heard; hearing(heard); }
           continue;
         }
         if (talking) {
+          hearing("");
           if (state === "speaking" && (!command_(heard) || (isEcho(heard) && command_(heard).type !== "stop"))) continue;
           used = i;
           talk(heard);
