@@ -32,12 +32,13 @@
   const clearLog = pageId => save(LOG + pageId, "");
 
   // box: { name, say } the box on screen; earlier: the last questions and answers, so that "and why?" is understood
-  function message({ page, box, boxes, question, earlier, attached, guide, folderNotes, pageFile }) {
+  function message({ page, box, boxes, question, earlier, attached, guide, folderNotes, pageFile, pageNote }) {
     const before = (earlier || []).slice(-2).map(e => "Q: " + e.q + "\nA: " + e.a.slice(0, 600)).join("\n");
     return (guide ? "GUIDE (how this whiteboard works; background, not a task):\n" + guide.slice(0, 4000) + "\n\n" : "") +
       (folderNotes ? "FOLDER NOTES (CONTEXT.md of this page's folder; background):\n" + folderNotes.slice(0, 2000) + "\n\n" : "") + "PAGE: " + page +
       (pageFile ? "\nTHIS WHITEBOARD PAGE IS STORED AS: " + pageFile + " (drawing) and " + pageFile.replace(/\.json$/i, ".md") + " (note), in the data folder \"" + pageFile.split("/")[0] + "\". Questions about where the page is mean these files, not the code it describes." : "") + "\nBOXES ON THE PAGE: " + boxes.filter(Boolean).join(", ").slice(0, 800) +
-      "\nNOTES" + (box.name ? " OF THE BOX \"" + box.name + "\"" : "") + ":\n" + box.say.slice(0, NOTE_LIMIT) +
+      "\nNOTES" + (box.name ? " OF THE BOX \"" + box.name + "\"" : "") + ":\n" + box.say.slice(0, pageNote ? 1500 : NOTE_LIMIT) + // with the whole note, less of the box is needed
+      (pageNote ? "\nPAGE NOTE (the .md file of this page):\n" + pageNote.slice(0, 5000) : "") + "" +
       (attached ? "\nATTACHED (parts of the user's own files; use them like the notes):\n" + attached : "") +
       (before ? "\nEARLIER:\n" + before : "") + "\nQUESTION: " + question;
   }

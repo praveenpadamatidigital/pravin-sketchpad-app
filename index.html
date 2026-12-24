@@ -5181,6 +5181,20 @@
     },
     numbers: () => new Map(window.VoiceBox.numbering(items).map(n => [n.item.id, n.number])),
     numberOf: id => numberOf(items.find(i => i.id === id)),
+    // fn(id) when a box or note is tapped (not dragged or pinched), so that the chat can talk about it
+    onTap: fn => {
+      let down = null;
+      canvas.addEventListener("pointerdown", e => { down = down ? { many: true } : { x: e.clientX, y: e.clientY }; }, true);
+      canvas.addEventListener("pointercancel", () => { down = null; }, true);
+      canvas.addEventListener("pointerup", e => {
+        const from = down;
+        down = null;
+        if (!from || from.many || Math.hypot(e.clientX - from.x, e.clientY - from.y) > 8) return;
+        const p = getPt(e);
+        const under = items.filter(i => (i.kind === "box" || i.kind === "sticky") && p.x >= i.x && p.x <= i.x + i.w && p.y >= i.y && p.y <= i.y + i.h);
+        if (under.length) fn(under.sort((a, b) => a.w * a.h - b.w * b.h)[0].id); // the smallest: a box inside a section
+      }, true);
+    },
     find: name => window.VoiceBox.find(name, items, selectedId),
     restoreView: v => { zoom = v.zoom; panX = v.panX; panY = v.panY; showZoom(); },
     closeMenu: () => {

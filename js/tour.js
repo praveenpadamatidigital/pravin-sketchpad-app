@@ -273,8 +273,46 @@
     showKey(open && !window.AskAi.hasKey(window.AskAi.chosen().provider));
     if (current()) show();
   }
+  // While the chat is open it follows the board: another page brings its own note, boxes and conversation.
+  let following = null;
+  function followPage() {
+    if (following || bar.hidden || panel.hidden || board.pageId() === pageId) return following;
+    asking++; // an answer about the old page is not wanted any more
+    silence();
+    busy = false;
+    state = "waiting";
+    const id = board.pageId();
+    following = noteOf(id).then(text => {
+      following = null;
+      if (bar.hidden || board.pageId() !== id) return;
+      pageId = id;
+      note = text;
+      view = null; // the old page's zoom is not put back on this one
+      const built = window.TourScript.build(board.items(), note, board.pageName(), board.numbers());
+      stops = built.length ? built : [{ ids: [], name: "", say: board.pageName() }];
+      at = 0;
+      extra = null;
+      loadGuide();
+      show();
+    });
+    return following;
+  }
+  // A tapped box is the one the next question is about.
+  board.onTap(id => {
+    if (bar.hidden || panel.hidden || busy || following || !stops.length || board.pageId() !== pageId) return;
+    const item = board.items().find(i => i.id === id);
+    if (!item) return;
+    if (state === "speaking") stopSpeaking();
+    const stop = window.TourScript.explain(item, board.items(), note);
+    extra = Object.assign(stop, { tapped: true });
+    state = "waiting";
+    title.textContent = "Box " + board.numberOf(id) + (stop.name ? " · " + stop.name : "");
+    pos.textContent = "tapped";
+  });
   async function askAi(text) {
-    const q = String(text || "").trim(), about_ = current();
+    const q = String(text || "").trim();
+    if (q) await followPage();
+    const about_ = current();
     if (!q || !about_) return;
     mini = false;
     openMore(true);
@@ -290,7 +328,9 @@
     question.value = "";
     busy = true;
     talkState();
-    const files = window.Attach.pick(q, 6000);
+    const files = window.Attach.pick(q, 4000);
+    // the page's own note goes whole; a long one only in the parts that fit the question
+    const pageNote = note.length <= 5000 ? note : window.Attach.pickFrom([{ name: "page note", text: note }], q, 5000).text;
     try {
       if (guidePage !== board.pageId()) loadGuide(); // another page, or the last try failed
       await Promise.race([guideLoad, new Promise(done => setTimeout(done, 1500))]); // never hold a question up for long
@@ -298,7 +338,7 @@
       const answer = await window.AskAi.ask(
         { page: board.pageName(), box, boxes: stops.map(s => s.name), question: q, earlier: window.AskAi.log(pageId), attached: files.text,
           guide: files.used.some(n => /OPEN-MODEL-GUIDE\.md$/i.test(n)) ? "" : guide, // not twice
-          folderNotes, pageFile },
+          folderNotes, pageFile, pageNote },
         partial => { if (mine !== asking) throw new Error("dropped"); words({ q, a: partial }); });
       if (mine !== asking) return;
       busy = false;
@@ -371,7 +411,7 @@
       .concat(e.used && e.used.length ? line("tour-used", "From: " + e.used.join(", ")) : [])));
     if (pending) say.append(line("tour-q", pending.q), line("tour-a", pending.a));
     // after a conversation, the tour's own text does not come back under it unless it is being read
-    else if (stop && !(entries.length && !extra && state !== "speaking") && !(stop.model && entries.length && entries[entries.length - 1].a === stop.say)) say.append(line("tour-now", stop.say));
+    else if (stop && !stop.tapped && !(entries.length && !extra && state !== "speaking") && !(stop.model && entries.length && entries[entries.length - 1].a === stop.say)) say.append(line("tour-now", stop.say));
     else if (!entries.length) say.append(line("tour-now", "Ask a question about this box."));
     say.scrollTop = say.scrollHeight;
   }
@@ -629,6 +669,7 @@
   mic.addEventListener("click", () => { micOn = !micOn; showMic(); if (micOn) listen(); else { deafen(); if (talking) setTalk(false); } });
   speed.addEventListener("change", () => { if (state === "speaking") tell(piece); });
   // Another page was opened: the tour belongs to the old one.
-  setInterval(() => { if (!bar.hidden && board.pageId() !== pageId) stopTour(false); }, 700);
+  // Another page: the chat goes with it, a tour that is only reading ends.
+  setInterval(() => { if (bar.hidden || board.pageId() === pageId) return; if (panel.hidden) stopTour(false); else followPage(); }, 700);
   window.addEventListener("pagehide", () => { if (!bar.hidden) { silence(); deafen(); } });
 })();

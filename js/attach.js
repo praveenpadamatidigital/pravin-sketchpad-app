@@ -53,7 +53,9 @@
 
   // The parts that best match the question, up to limit characters. A rare word counts for more than a common
   // one. When nothing matches ("review this"), the start of each file is sent.
-  function pick(question, limit) {
+  const pick = (question, limit) => pickFrom(files, question, limit);
+  // the same choice from any list of { name, text }: the attached files, or a long page note
+  function pickFrom(files, question, limit) {
     const guide = files.find(f => GUIDE_FILE.test(f.name));
     const all = files.filter(f => f !== guide).flatMap(f => pieces(f.text).map((text, at) => ({ name: f.name, at, text, has: new Set(words(f.name + " " + text)) })));
     const asked = [...new Set(words(question))];
@@ -72,7 +74,7 @@
     return { text, used };
   }
 
-  const Attach = { usable, scrub, add, clear, names, pieces, pick };
+  const Attach = { usable, scrub, add, clear, names, pieces, pick, pickFrom };
   if (typeof module !== "undefined") module.exports = Attach;
   else window.Attach = Attach;
 })();
