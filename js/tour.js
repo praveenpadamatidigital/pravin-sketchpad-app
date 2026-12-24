@@ -339,8 +339,15 @@
   }
   function talk(heard) {
     const command = window.TourScript.command(heard);
-    // "explain why it is streamed" is not a box: it is a question
-    if (command && !(command.type === "explain" && !boxNamed(command.name))) return obey(command);
+    // In a conversation the tour must not butt in. Obeyed: stop, stop talking, end, "ask …", repeating an
+    // answer, and "explain" with a box number. Other tour words are left alone, and any other "explain …" or
+    // "tell me about …" is a question for the AI.
+    if (command) {
+      if (["stop", "quiet", "end", "ask"].includes(command.type)) return obey(command);
+      if (command.type === "repeat") return extra && extra.model ? obey(command) : undefined;
+      if (command.type === "explain") { if (/^(box )?\d+(\.\d+)*$/.test(command.name) && boxNamed(command.name)) return obey(command); }
+      else return;
+    }
     const enough = heard.split(/\s+/).length > 1 || /^(why|how)\W*$/i.test(heard);
     const echo = Date.now() - saidUntil < 2500 && window.TourScript.echoes(heard, lastSaid);
     if (state !== "speaking" && !busy && enough && !echo) askAi(heard);
