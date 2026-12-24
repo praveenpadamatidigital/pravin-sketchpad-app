@@ -322,7 +322,7 @@
     talkBtn.textContent = !talking ? "☁️" : state === "speaking" ? "✋" : "⏹";
     talkBtn.title = !talking ? "Talk: speak with the AI, hands free" : state === "speaking" ? "Interrupt" : "Stop talking";
     talkBtn.setAttribute("aria-label", talkBtn.title);
-    if (talking) hint.textContent = busy ? "Thinking…" : state === "speaking" ? 'Speaking. Say "stop", or tap ✋.' : "Listening. Just speak.";
+    if (talking) hint.textContent = busy ? "Thinking…" : state === "speaking" ? 'Speaking. Say "stop", or tap ✋.' : trouble || "Listening. Just speak.";
   }
   function setTalk(on) {
     const m = window.AskAi.chosen();
@@ -370,7 +370,8 @@
     say.replaceChildren(...entries.flatMap(e => [line("tour-q", (e.box ? e.box + ": " : "") + e.q), line("tour-a", e.a)]
       .concat(e.used && e.used.length ? line("tour-used", "From: " + e.used.join(", ")) : [])));
     if (pending) say.append(line("tour-q", pending.q), line("tour-a", pending.a));
-    else if (stop && !(stop.model && entries.length && entries[entries.length - 1].a === stop.say)) say.append(line("tour-now", stop.say));
+    // after a conversation, the tour's own text does not come back under it unless it is being read
+    else if (stop && !(entries.length && !extra && state !== "speaking") && !(stop.model && entries.length && entries[entries.length - 1].a === stop.say)) say.append(line("tour-now", stop.say));
     else if (!entries.length) say.append(line("tour-now", "Ask a question about this box."));
     say.scrollTop = say.scrollHeight;
   }
@@ -455,7 +456,10 @@
     r.continuous = true;
     r.interimResults = true;
     let used = -1; // the result already obeyed
+    // Say on screen what the microphone is doing: started, hearing a voice, or why nothing is coming.
+    r.onspeechstart = () => { if (talking && !busy && state !== "speaking") hint.textContent = "I hear a voice…"; };
     r.onresult = ev => {
+      taken = []; micTrouble("");
       for (let i = ev.resultIndex; i < ev.results.length; i++) {
         if (i <= used) continue;
         const heard = ev.results[i][0].transcript.trim();
@@ -478,12 +482,27 @@
       }
     };
     r.onerror = ev => {
+      if (ev.error === "audio-capture") micTrouble("No microphone found. Check the one Chrome is using.");
+      else if (ev.error === "network") micTrouble("Chrome cannot reach its speech service. Check the internet.");
+      else if (ev.error === "aborted") {
+        // only one tab can listen: cut off again and again means another one is taking the microphone
+        taken = taken.filter(at => Date.now() - at < 10000).concat(Date.now());
+        if (taken.length >= 3) micTrouble("The microphone is being taken. Close other whiteboard or voice tabs.");
+      }
       if (ev.error === "not-allowed" || ev.error === "service-not-allowed") { micOn = false; talking = false; showMic(); talkState(); hint.textContent = "The microphone is blocked. Use the buttons."; }
     };
     // Phones stop listening after a pause: start again while the tour is open.
     r.onend = () => { if (listener === r) listener = null; restart = setTimeout(listen, 250); };
     try { r.start(); } catch (_) { listener = null; }
   }
+  let trouble = "", taken = [];
+  function micTrouble(text) {
+    if (text === trouble) return;
+    trouble = text;
+    if (talking) talkState(); else if (text) hint.textContent = text;
+  }
+  // A tab that is not on screen lets go of the microphone, so that it cannot take it from the tab in use.
+  document.addEventListener("visibilitychange", () => { if (document.hidden) deafen(); else listen(); });
   function deafen() {
     clearTimeout(restart);
     const r = listener;
