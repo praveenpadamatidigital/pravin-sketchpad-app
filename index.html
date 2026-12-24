@@ -1383,6 +1383,26 @@
       if (mi) { o.query = ab.query; o.score = mi.score; o.folderHint = mi.folderHint; }
       return jsonResponse(o);
     }
+    // "Make page" (js/page-maker.js): a finished board and its note, saved as new files. Nothing is overwritten.
+    if (pathname === "/api/pages/import" && method === "POST") {
+      var ib = parseJson(await bodyOf(input, init)) || {};
+      var ifd = DOMAINS.find(function (f) { return f.folder === ib.folder; });
+      if (!ifd || !ib.page || !Array.isArray(ib.page.items) || typeof ib.md !== "string") return jsonResponse({ ok: false, error: "folder, page and md are required" }, 400);
+      var icat = await buildCatalog(), iused = new Set(icat.map(function (e) { return e.id; }));
+      var ifiles = await ghListDir(ifd.dir, true), ipages = await ghListDir("pages", true);
+      var islug = slugify(ib.page.pageId) || "page", icand = islug, inum = 2;
+      while (iused.has(safePageId(icand)) || ifiles.indexOf(icand + ".json") >= 0 || ifiles.indexOf(icand + ".md") >= 0 || ipages.indexOf(safePageId(icand) + ".json") >= 0) { icand = islug + "-" + inum; inum++; }
+      var iid = safePageId(icand), irel = ifd.dir + "/" + icand + ".json", idoc = ifd.dir + "/" + icand + ".md";
+      var iname = String(ib.page.pageName || icand).slice(0, 60);
+      var irec = Object.assign({}, ib.page, { pageId: iid, pageName: iname, folder: ifd.folder, docLink: idoc });
+      await ghPutFile(idoc, ib.md.split("(/?page=" + ib.page.pageId + ")").join("(/?page=" + iid + ")"), "Sketchpad: notes for " + iname);
+      await ghPutFile(irel, JSON.stringify(irec, null, 2), "Sketchpad: create " + irel);
+      var ireg = { id: iid, name: iname, folder: ifd.folder, file: irel };
+      await writeIndexEntries((await rawIndexPages()).concat([ireg]));
+      lastCatalog = icat.concat([ireg]);
+      catalogCache = { pages: lastCatalog, at: Date.now() };
+      return jsonResponse({ ok: true, id: iid, name: iname });
+    }
     if (pathname === "/api/pages/create" && method === "POST") {
       var cb = parseJson(await bodyOf(input, init)) || {};
       var folderReq = String(cb.folder || "All").trim();
@@ -6789,6 +6809,8 @@
 <script src="js/ai-providers.js"></script>
 <script src="js/ask-ai.js"></script>
 <script src="js/attach.js"></script>
+<script src="js/page-maker-core.js"></script>
+<script src="js/page-maker.js"></script>
 <script src="js/voices.js"></script>
 <script src="js/tour.js"></script>
 </body>
