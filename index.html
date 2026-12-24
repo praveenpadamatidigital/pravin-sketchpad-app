@@ -4886,6 +4886,7 @@
     const targetId = pid || activePageId();
     if (activePageId() !== targetId) return; // guard against stale tab response
     resetInteractionState();
+    const wasEmpty = !items.length;
     pushHistory(items.filter(Boolean));
     items = data.items.filter(it => it && typeof it === "object" && typeof it.kind === "string");
     savedItemCount = items.length;
@@ -4898,7 +4899,8 @@
     saveLocal(true);
     syncUI();
     renderBoard();
-    if (window.innerWidth < 900 && typeof fitBoardToView === "function") fitBoardToView(true);
+    // The reader's zoom and position stay. Only a board that was empty is brought into view.
+    if (wasEmpty && typeof fitBoardToView === "function") fitBoardToView(true);
     flashBotPill();
   }
   async function revalidatePageFromDisk(pid) {
@@ -5016,7 +5018,8 @@
     // Opening a page never saves it. Only an edit does (saveLocal() schedules that).
     checkBotBoard();
     setInterval(checkBotBoard, 1000);
-    window.addEventListener("pagehide", () => { clearTimeout(liveSyncTimer); runLiveSync(); });
+    // Leaving the page saves only an edit that is still waiting.
+    window.addEventListener("pagehide", () => { if (!liveSyncTimer) return; clearTimeout(liveSyncTimer); runLiveSync(); });
   }
   // ---------- Save JSON, Load JSON & Load Snapshot picker ----------
   (function () {
@@ -5226,13 +5229,6 @@
   // Re-fit after initial load & whenever a bot board arrives on small screens
   window.addEventListener("resize", () => { if (typeof updateCanvasSize === "function") updateCanvasSize(); });
   setTimeout(() => { if (typeof updateCanvasSize === "function") updateCanvasSize(); fitBoardToView(true); }, 350);
-  if (typeof applyBotBoard === "function") {
-    const _origApplyBot = applyBotBoard;
-    applyBotBoard = function (data) {
-      _origApplyBot(data);
-      setTimeout(() => fitBoardToView(true), 60);
-    };
-  }
 
   // ======================= Cloud icon picker (AWS / Azure SVG icons) =======================
   const iconImgCache = new Map(); // url -> { img, loaded, failed }
@@ -5965,8 +5961,8 @@
   };
   let relDebounce = null;
   const _origSaveLocal = saveLocal;
-  saveLocal = function () {
-    _origSaveLocal();
+  saveLocal = function (skipLiveSync) {
+    _origSaveLocal(skipLiveSync); // true = loading only, not an edit: it must not be saved back to the server
     clearTimeout(relDebounce);
     relDebounce = setTimeout(() => { renderRelatedPages(); checkDailyPageActivity(); }, 450);
   };
