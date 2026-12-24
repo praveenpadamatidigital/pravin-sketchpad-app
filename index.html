@@ -1383,6 +1383,19 @@
       if (mi) { o.query = ab.query; o.score = mi.score; o.folderHint = mi.folderHint; }
       return jsonResponse(o);
     }
+    // Text that "Make page" can read without attaching: sources/<book or course>/<number-title>.txt in the data repo.
+    if (pathname === "/api/sources" && method === "GET") {
+      var sfile = url.searchParams.get("file");
+      if (sfile) {
+        if (!/^[\w -]+\/[\w .-]+\.(txt|md)$/i.test(sfile)) return jsonResponse({ ok: false, error: "bad file name" }, 400);
+        var sgot = await ghGetFile("sources/" + sfile);
+        return sgot.exists ? jsonResponse({ ok: true, content: sgot.text }) : jsonResponse({ ok: false, error: "file not found" }, 404);
+      }
+      await ghListDir("sources");
+      var sdirs = ((listCache.sources || {}).dirs || []), sall = [];
+      for (var si = 0; si < sdirs.length; si++) (await ghListDir("sources/" + sdirs[si])).forEach(function (nm) { if (/\.(txt|md)$/i.test(nm)) sall.push(sdirs[si] + "/" + nm); });
+      return jsonResponse({ ok: true, files: sall.sort() });
+    }
     // "Make page" (js/page-maker.js): a finished board and its note, saved as new files. Nothing is overwritten.
     if (pathname === "/api/pages/import" && method === "POST") {
       var ib = parseJson(await bodyOf(input, init)) || {};

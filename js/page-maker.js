@@ -26,16 +26,19 @@
   const file = el("input", { type: "file", accept: ".txt,.md,.vtt,.srt,text/plain,text/markdown" });
   const folder = el("select", { title: "Folder for the new page" });
   const key = el("input", { type: "password", placeholder: "Your Groq key (kept only in this browser)", autocomplete: "off" });
+  const ask = el("input", { type: "text", placeholder: "From GitHub, e.g. elevator chapter 2, or react 43", autocomplete: "off" });
+  const found = el("select", { title: "Chapter or lesson saved in your GitHub" });
   const say = el("p", { className: "say" });
   const go = el("button", { type: "button", className: "btn", textContent: "Make page" });
   const close = el("button", { type: "button", className: "btn", textContent: "Close" });
-  const box = el("dialog", { className: "pm" }, el("h3", { textContent: "Make a page" }), text,
+  const box = el("dialog", { className: "pm" }, el("h3", { textContent: "Make a page" }), ask, found,
+    el("p", { textContent: "Or paste text:" }), text,
     el("p", { textContent: "Or choose a text file:" }), file, folder, key,
     el("p", { textContent: "The text is sent to Groq with your key. The page and note are saved to your private GitHub data." }),
     say, el("div", { className: "row" }, close, go));
   document.body.appendChild(box);
 
-  let from = "pasted text", busy = false;
+  let from = "pasted text", busy = false, sources = [], asked = "";
   const status = message => { say.textContent = message; };
 
   open.addEventListener("click", async () => {
@@ -49,6 +52,40 @@
     if (keep) folder.value = keep;
   });
   close.addEventListener("click", () => box.close());
+
+  const label = path => path.replace(/\.(txt|md)$/i, "").replace("/", " · ");
+  const listSources = paths => found.replaceChildren(new Option(paths.length ? "Choose a chapter or lesson" : "Nothing saved in GitHub yet", ""), ...paths.map(p => new Option(label(p), p)));
+  async function loadSources() {
+    if (!sources.length) sources = (await fetch("/api/sources").then(r => r.json()).catch(() => ({}))).files || [];
+    listSources(sources);
+  }
+  open.addEventListener("click", loadSources);
+
+  // Puts the chosen file in the text box, so what will be sent is always visible.
+  async function take(path) {
+    const got = await fetch("/api/sources?file=" + encodeURIComponent(path)).then(r => r.json()).catch(() => ({}));
+    if (!got.ok) return status("I could not read that file from GitHub. Try again.");
+    text.value = got.content;
+    from = path.split("/").pop();
+    found.value = path;
+    const course = path.split("/")[0], target = [...folder.options].find(o => o.value.toLowerCase().replace(/ /g, "-") === course);
+    const learning = [...folder.options].find(o => o.value === "Learning");
+    if (target || learning) folder.value = (target || learning).value;
+    status("Ready: " + label(path) + ". Tap Make page.");
+  }
+  found.addEventListener("change", () => { if (found.value) take(found.value); });
+
+  async function fromPrompt() {
+    asked = ask.value.trim();
+    if (!asked) return listSources(sources);
+    await loadSources();
+    const hits = window.PageMakerCore.pickSource(sources, asked);
+    if (hits.length === 1) return take(hits[0]);
+    text.value = "";
+    if (hits.length) listSources(hits);
+    status(hits.length ? "More than one match. Choose one from the list." : "No match. Try the name and number, like: react 43");
+  }
+  ask.addEventListener("change", fromPrompt);
 
   file.addEventListener("change", async () => {
     const chosen = file.files[0];
@@ -102,8 +139,9 @@
 
   go.addEventListener("click", async () => {
     if (key.value.trim()) { window.AskAi.setKey("groq", key.value); key.value = ""; key.hidden = true; }
+    if (ask.value.trim() !== asked) await fromPrompt();
     const material = text.value.trim();
-    if (material.length < 200) return status("Paste or choose at least a few paragraphs.");
+    if (material.length < 200) return status("Choose a chapter, or paste at least a few paragraphs.");
     if (!window.AskAi.hasKey("groq")) { key.hidden = false; return status("Paste your Groq key first."); }
     if (!folder.value) return status("The folder list has not loaded. Check the GitHub connection.");
     busy = go.disabled = true;

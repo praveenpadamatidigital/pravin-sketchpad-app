@@ -171,7 +171,25 @@ function split(text) {
   return parts.map(p => p.trim()).filter(Boolean);
 }
 
-const PageMakerCore = { messages, split, parse, repair, check, board, note };
+// "elevator chapter 2" or "react lesson 43" -> the matching files under sources/ in the data repo.
+// The number is the chapter or lesson; the other words pick the book or course, or match a title.
+function pickSource(files, prompt) {
+  const words = s => String(s).toLowerCase().match(/[a-z]+|\d+/g) || [];
+  const skip = new Set("the a an of from this take file folder chapter lesson lecture explain page make please and udemy book".split(" "));
+  const number = Number(words(prompt).filter(w => /^\d+$/.test(w)).pop() || 0);
+  const wanted = words(prompt).filter(w => w.length > 2 && !skip.has(w) && !/^\d+$/.test(w));
+  let found = files.map(path => {
+    const [dir, name = ""] = path.split("/"), has = list => wanted.filter(w => list.includes(w)).length;
+    return { path, dir: has(words(dir)), name: has(words(name)), number: Number((/^\d+/.exec(name) || [0])[0]) };
+  });
+  if (number) found = found.filter(f => f.number === number);
+  else if (!wanted.length) return [];
+  const best = Math.max(0, ...found.map(f => f.dir * 10 + f.name));
+  if (!number && !best) return [];
+  return found.filter(f => f.dir * 10 + f.name === best).map(f => f.path);
+}
+
+const PageMakerCore = { pickSource, messages, split, parse, repair, check, board, note };
 if (typeof module !== "undefined") module.exports = PageMakerCore;
 else window.PageMakerCore = PageMakerCore;
 })();
