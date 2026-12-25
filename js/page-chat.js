@@ -17,7 +17,8 @@
   const ALOUD = "sketchpad_page_aloud_v1";
 
   // send(text, show) does one turn. It resolves to false when nothing was sent, so the typed text is kept.
-  function create({ send }) {
+  // controls: the window's own settings, placed with the other controls under the conversation.
+  function create({ send, controls }) {
     document.head.appendChild(el("style", { textContent:
       ".pm .log{flex:1;min-height:140px;overflow-y:auto;font-size:15px;line-height:1.45}.pm .log>div{white-space:pre-wrap;margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--bg-base);width:fit-content;max-width:92%}" +
       ".pm .log>.you{margin-left:auto;background:#E07B10;color:#111}.pm .log a{display:block;padding:8px 0}" +
@@ -44,7 +45,8 @@
       return p;
     };
     const filePicker = picker(false), folderPicker = picker(true);
-    const element = el("div", { className: "chat" }, log, progress,
+    // the conversation on top, every control under it
+    const element = el("div", { className: "chat" }, log, progress, controls,
       el("div", { className: "tools" }, sound, voice, files, folder, drop), attached, hint,
       el("div", { className: "tools" }, input, speak, talk, submitBtn), filePicker, folderPicker);
 

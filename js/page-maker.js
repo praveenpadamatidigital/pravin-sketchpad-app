@@ -26,7 +26,7 @@
     ".tour-bar.pm{display:flex;flex-direction:column;height:88vh;max-height:88dvh;z-index:1201}.tour-bar.pm.side{height:auto;max-height:none}" +
     ".tour-bar.pm[hidden]{display:none}.pm p{margin:4px 0;font-size:12px;opacity:.8}.pm p:empty{display:none}.pm a{color:var(--accent)}.pm>*{flex-shrink:0}.pm>.chat{flex:1 0 auto}" +
     ".pm :is(textarea,input,select){display:block;width:100%;box-sizing:border-box;margin:4px 0;padding:8px;font:inherit;font-size:16px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-base);color:var(--text-primary)}" +
-    ".pm .pick{display:flex;gap:6px}.pm .pick select{flex:1;min-width:0}" +
+    ".pm .pick{display:flex;gap:6px;align-items:center}.pm .pick select{flex:1;min-width:0}.pm .pick .btn{white-space:nowrap;padding:4px 8px}" +
     ".pm summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:14px}" +
     ".pm .row{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}.pm .btn{min-height:44px}.pm .say{white-space:pre-line;font-size:13px;opacity:1}" +
     ".pm [hidden]{display:none !important}.pm.mini{height:auto}.pm.mini>:not(.tour-head){display:none}" +
@@ -48,14 +48,16 @@
   const go = el("button", { type: "button", className: "btn", textContent: "Make page" });
   const close = el("button", { type: "button", className: "btn", textContent: "✕ Close" });
   const size = el("button", { type: "button", className: "btn", textContent: "▁", title: "Minimise, to see the drawing" });
-  const chat = window.PageChat.create({ send: chatSend });
+  const keyBtn = el("button", { type: "button", className: "btn", textContent: "🔑 Key", title: "Enter or change the key for this model" });
+  const settings = el("div", {}, el("div", { className: "pick" }, folder, pick, keyBtn), key, about);
+  const chat = window.PageChat.create({ send: chatSend, controls: settings });
   const own = el("details", {}, el("summary", { textContent: "Or make from your own text, file or GitHub" }), ask, found,
     el("p", { textContent: "Or paste text:" }), text,
     el("p", { textContent: "Or choose a text file:" }), file,
     say, el("div", { className: "row" }, go));
   const box = el("div", { className: "tour-bar chatting pm", hidden: true },
     el("div", { className: "tour-head" }, el("span", { textContent: "🪄 Make page" }), size, close),
-    el("div", { className: "pick" }, folder, pick), key, about, chat.element, own);
+    chat.element, own);
   (document.querySelector(".app") || document.body).appendChild(box);
 
   // A column beside the board on a wide screen; a tall window at the bottom on a phone held upright.
@@ -103,6 +105,16 @@
   }
   fillModels([]);
   pick.addEventListener("change", () => { localStorage.setItem(CHOICE, pick.value); key.value = ""; showService(); });
+
+  // The key box opens by itself when a key is missing; "Key" opens it to change a saved one.
+  keyBtn.addEventListener("click", () => { key.hidden = !key.hidden; if (!key.hidden) key.focus(); });
+  key.addEventListener("change", () => {
+    if (!key.value.trim()) return;
+    window.AskAi.setKey(provider(), key.value);
+    key.value = "";
+    key.hidden = true;
+    about.textContent = service().name + " key saved in this browser.";
+  });
 
   open.addEventListener("click", async () => {
     window.FreeModels.load().then(list => { if (!busy) fillModels(list); });
