@@ -194,7 +194,9 @@ function pickSource(files, prompt) {
 const NOTES = "===NOTES===", PAGE = "===PAGE===", END = "===END===";
 
 const CHAT = `You chat with the owner to make pages for their learning whiteboard. Follow the owner's rules below.
-When the owner names a topic, gives material or asks for a page or a change to one, do not ask to confirm: reply with
+Talk normally: a question (what, how, why, is it, explain) or a comment gets an ordinary answer and no page, even about a
+page you just drafted. Only when the owner asks you to draw, make or change a page or diagram, or sends just a topic name
+or material to turn into one, do not ask to confirm: reply with
 one short sentence, then exactly these blocks and nothing after them:
 ${NOTES}
 (the note in Markdown, under 600 words: "## In one minute", "## Try first", "## How it works" with one "### " heading per

@@ -23,16 +23,18 @@
       ".pm .log>.you{margin-left:auto;background:#E07B10;color:#111}.pm .log a{display:block;padding:8px 0}" +
       ".pm .log .btn{display:block;margin-top:8px;min-height:44px}.pm .chat{display:flex;flex-direction:column;flex:1 0 auto;min-height:0}" +
       ".pm .tools{display:flex;gap:6px;align-items:center;margin-top:6px}.pm .tools .btn{min-height:44px;min-width:44px;padding:4px 8px;white-space:nowrap}" +
-      ".pm .tools select{flex:1;min-width:0;margin:0}.pm .tools .send{margin-left:auto;min-width:80px;font-weight:700;background:#E07B10;border-color:#E07B10;color:#111}" +
+      ".pm .tools :is(select,textarea){flex:1;min-width:0;margin:0}.pm .tools .talk{font-size:22px;border-color:#E07B10}.pm .tools .send{margin-left:auto;min-width:80px;font-weight:700;background:#E07B10;border-color:#E07B10;color:#111}" +
       ".pm .tools .on{background:#E07B10;color:#111}" }));
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     const log = el("div", { className: "log" });
     log.setAttribute("aria-live", "polite");
     const progress = el("p", { className: "say" }), hint = el("p", { className: "say" });
-    const input = el("textarea", { rows: 2, placeholder: "Type, or tap Speak: e.g. draw how LangGraph works", enterKeyHint: "send" });
-    const speak = button("🎤 Speak", "Speak into the box, then check and send"), talk = button("☁️ Talk", "Hands free: speak, hear the answer, speak again");
+    const input = el("textarea", { rows: 2, placeholder: "Type or speak a topic", enterKeyHint: "send" });
+    // The same icons, in the same place beside the box, as in Ask AI (js/tour.js).
+    const speak = button("🎤", "Speak into the box, then check and send"), talk = button("☁️", "Talk: speak with the AI, hands free");
     const submitBtn = button("Send ➤", "Send (Enter)");
     submitBtn.classList.add("send");
+    talk.classList.add("talk");
     const sound = button("🔊", "Read answers aloud"), voice = el("select", { title: "Voice that reads aloud" });
     const files = button("📎", "Attach notes or code"), folder = button("📁", "Attach a folder"), drop = button("✕", "Remove all attached files");
     const attached = el("p", { className: "say" });
@@ -43,8 +45,8 @@
     };
     const filePicker = picker(false), folderPicker = picker(true);
     const element = el("div", { className: "chat" }, log, progress,
-      el("div", { className: "tools" }, sound, voice, files, folder, drop), attached, input, hint,
-      el("div", { className: "tools" }, speak, talk, submitBtn), filePicker, folderPicker);
+      el("div", { className: "tools" }, sound, voice, files, folder, drop), attached, hint,
+      el("div", { className: "tools" }, input, speak, talk, submitBtn), filePicker, folderPicker);
 
     function showAttached(skipped) {
       const names = window.Attach ? window.Attach.names() : [];
@@ -87,15 +89,20 @@
     // ---------- Listening ----------
     // One recognition covers one phrase, and a new one starts after it (Chrome on Android repeats words when one is left
     // running). mode: "" off, "speak" adds to the box, "talk" sends each phrase and listens again after the answer.
-    let mode = "", recognition = null;
+    let mode = "", recognition = null, speaking = false; // speaking: an answer is being read in Talk
     function showMode() {
-      speak.textContent = mode === "speak" ? "■ Stop" : "🎤 Speak";
-      talk.textContent = mode === "talk" ? "■ Stop talk" : "☁️ Talk";
+      speak.textContent = mode === "speak" ? "⏹" : "🎤";
+      speak.classList.toggle("on", mode === "speak");
+      talk.textContent = mode !== "talk" ? "☁️" : speaking ? "✋" : "⏹";
+      talk.title = mode !== "talk" ? "Talk: speak with the AI, hands free" : speaking ? "Interrupt" : "Stop talking";
+      talk.setAttribute("aria-label", talk.title);
       talk.classList.toggle("on", mode === "talk");
     }
     function release() { const r = recognition; recognition = null; if (r) try { r.abort(); } catch (_) {} }
-    function stopVoice(message) { mode = ""; release(); hush(); showMode(); hint.textContent = message || ""; }
+    function stopVoice(message) { mode = ""; speaking = false; release(); hush(); showMode(); hint.textContent = message || ""; }
     function listen() {
+      speaking = false;
+      showMode();
       release();
       const r = recognition = new Recognition();
       let heard = "", problem = "";
@@ -139,7 +146,10 @@
       listen();
     }
     speak.addEventListener("click", () => start("speak"));
-    talk.addEventListener("click", () => start("talk"));
+    talk.addEventListener("click", () => {
+      if (mode === "talk" && speaking) { hush(); hint.textContent = "Listening. Just speak."; listen(); } // ✋ interrupts the reading
+      else start("talk");
+    });
 
     // ---------- The conversation ----------
     function add(kind, text, ...kids) {
@@ -181,6 +191,7 @@
       waiting = [];
       const sent = await send(typed, show);
       if (sent === false) { waiting = []; if (mode === "talk") stopVoice(); return; }
+      if (mode === "talk") { speaking = true; showMode(); hint.textContent = "Speaking. Tap ✋ to interrupt."; }
       read(() => { if (mode === "talk") { hint.textContent = "Listening. Just speak."; listen(); } });
     }
     submitBtn.addEventListener("click", submit);
