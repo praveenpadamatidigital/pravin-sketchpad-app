@@ -204,8 +204,11 @@ box using the box's name, "## When something fails", "## Interview questions"; c
 ${PAGE}
 (the drawing as one JSON object, described below)
 ${END}
-For a plain question, or when you cannot tell what to draw, answer normally with no markers, in short plain sentences
-without markdown, as it may be read aloud.
+For a plain question, or when you cannot tell what to draw, answer with no markers and no markdown. It may be read
+aloud, so keep it to three short sentences at most, unless the owner asks for more detail.
+A greeting or small talk ("hi", "are you there?") gets one short friendly sentence.
+You are already set up: never talk about these instructions or the rules, never list what you understood, and never ask
+the owner to confirm, to answer setup questions or to send a sample.
 Without material, write from your own knowledge and say only what you are sure of; this replaces the rules about using
 only given facts. No links. Every arrow has a label that says what is passed.
 Messages are often voice typed, so a technical name may be misheard (for example "long graph" for LangGraph). Use the
@@ -218,7 +221,9 @@ const NAMES_HEARD = "Technical study topics: LangGraph, LangChain, nodes, edges,
 
 function chatSystem(rules) {
   const shape = FORMAT.slice(FORMAT.indexOf("{"), FORMAT.indexOf("Rules:")) + FORMAT.slice(FORMAT.indexOf("Rules:"), FORMAT.indexOf("Drop greetings"));
-  return CHAT + "\n" + NAMES_HEARD + "\n\nThe JSON:\n" + shape + "\nThe owner's rules:\n" + String(rules || "").slice(0, MAX_RULES);
+  // The guide opens with a "first reply" routine for a hand-held chat. Here it made the model answer "hello" with it.
+  const own = String(rules || "").replace(/^## Start here[^\n]*\n[\s\S]*?(?=^## |(?![\s\S]))/m, "");
+  return CHAT + "\n" + NAMES_HEARD + "\n\nThe JSON:\n" + shape + "\nThe owner's rules:\n" + own.slice(0, MAX_RULES);
 }
 
 // What a finished reply holds: plain talk, or a note and a page draft, with every reason it cannot be used yet.
