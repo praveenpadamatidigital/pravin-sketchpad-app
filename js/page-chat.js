@@ -339,7 +339,7 @@
         card = add("note limit", why, save, clear);
       }
       log.scrollTop = log.scrollHeight;
-      say(why);
+      say(""); // the card already says why; a second line would only take reading space
     }
     // the same two actions, always there above the text box
     keep.addEventListener("click", saveChat);
