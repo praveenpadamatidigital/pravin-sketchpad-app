@@ -34,7 +34,7 @@
       ".pm .bar{display:flex;align-items:center;gap:4px}.pm .bar .btn{flex:none;min-height:36px;min-width:36px;padding:2px 6px;border-radius:18px;white-space:nowrap}" +
       ".pm .bar select{flex:1 1 0;min-width:0;width:auto;margin:0;padding:4px 0;border:0;background:var(--bg-base);font-size:13px}" +
       ".pm .bar .plus{font-size:20px}.pm .bar .talk{font-size:20px;border-color:#E07B10}.pm .bar .send{min-width:44px;font-weight:700;background:#E07B10;border-color:#E07B10;color:#111}" +
-      ".pm .bar .on,.pm .menu .on{background:#E07B10;color:#111}" +
+      ".pm .bar .on,.pm .menu .on{background:#E07B10;color:#111}.pm .bar .gap{flex:1}" +
       // the "+" menu opens over the chat and closes again, so it takes no reading room
       ".pm .menu{position:absolute;left:0;right:0;bottom:calc(100% + 4px);z-index:3;overflow-y:auto;box-sizing:border-box;padding:8px;border-radius:14px;border:1px solid var(--border-strong);background:var(--bg-elevated);box-shadow:0 -6px 24px rgba(0,0,0,.45)}" +
       ".pm .menu .tools{display:flex;flex-wrap:wrap;gap:6px}.pm .menu .tools .btn{flex:1 1 30%;min-height:44px;padding:4px 8px;white-space:nowrap}.pm .menu .tools select{flex:1 1 100%}" +
@@ -78,7 +78,10 @@
     plus.classList.add("plus");
     plus.setAttribute("aria-expanded", "false");
     const menu = el("div", { className: "menu", hidden: true }, el("div", { className: "tools extras" }, newChat, keep, sound, files, folder, drop, voice));
-    const bar = el("div", { className: "bar" }, plus, autoSwitch, talk, submitBtn);
+    const bar = el("div", { className: "bar" }, plus, el("span", { className: "gap" }), talk, submitBtn);
+    menu.append(el("div", { className: "row-auto" }, autoSwitch));
+    submitBtn.hidden = true;
+    input.addEventListener("input", () => { submitBtn.hidden = !input.value.trim(); });
     const composer = el("div", { className: "composer" }, menu, attached, input, bar);
     const element = el("div", { className: "chat" }, log, progress,
       // only the status sits between the chat and the input box; every control is inside or behind that box
@@ -109,7 +112,7 @@
      */
     function setAuto(on) {
       autoBox.checked = on;
-      autoName.textContent = "Auto";
+      autoName.textContent = on ? "Auto send on" : "Auto send off";
       autoBox.setAttribute("aria-label", on ? "Auto send on" : "Auto send off");
       sending = on ? "auto" : "review";
       try { localStorage.setItem(SENDING, sending); } catch (_) {}
@@ -409,7 +412,7 @@
      * @param {HTMLElement[]} settings rows for the menu
      * @param {HTMLElement} notice shown above the input box when needed (the key box)
      */
-    const place = (model, settings, notice) => { bar.insertBefore(model, autoSwitch); menu.append(...settings); element.insertBefore(notice, composer); };
+    const place = (model, settings, notice) => { menu.append(model, ...settings); element.insertBefore(notice, composer); };
     return { element, place, show, stopVoice: () => stopVoice(), refresh: () => showAttached(0), lock: on => { busy = on; submitBtn.disabled = on; } };
   }
 
