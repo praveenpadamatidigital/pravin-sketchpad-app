@@ -16,6 +16,17 @@
    * @returns {boolean} true when it is only a filler sound such as "Mm" or a cough, not a message
    */
   const isFiller = words => FILLER.test(String(words || ""));
+  /**
+   * Whisper, given a recording with no clear speech, can write back the hint words it was sent.
+   * @param {string} words Whisper's text
+   * @param {string} hint the hint sent with the recording
+   * @returns {boolean} true when the text is three or more words, all taken from the hint
+   */
+  function isEcho(words, hint) {
+    const list = text => String(text || "").toLowerCase().match(/[a-z]+/g) || [];
+    const known = new Set([...list(hint), "and", "the", "a", "of"]), said = list(words);
+    return said.length >= 3 && said.every(w => known.has(w));
+  }
   const BUSY_MIC = "The microphone is busy or missing. End any call and try again.";
   const BLOCKED = "The microphone is blocked. Allow it in the browser's site settings.";
 
@@ -98,6 +109,7 @@
         try { words = fix((await whisper.text(recording)).trim()); } catch (e) { problem = e.message; }
         if (cancelled) return;
       }
+      if (!live && whisper && whisper.hint && isEcho(words, whisper.hint())) words = ""; // the hint echoed back, not speech
       const heard = words || live, filler = isFiller(heard);
       if (filler) show(""); else if (words) show(words);
       done({ words: filler ? "" : heard, filler: filler && !!heard, held, stopped, problem });
@@ -146,6 +158,6 @@
     };
   }
 
-  if (typeof module !== "undefined") module.exports = { isFiller };
+  if (typeof module !== "undefined") module.exports = { isFiller, isEcho };
   else window.VoiceTalk = { phrase };
 })();

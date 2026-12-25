@@ -76,6 +76,7 @@
     /** Makes the text box as tall as its text. */
     const grow = () => { input.style.height = "auto"; if (input.scrollHeight) input.style.height = input.scrollHeight + 4 + "px"; input.scrollTop = input.scrollHeight; };
 
+    let on = false, phrase = null, speaking = false; // hands free state, used by the switch and the listening below
     // Auto send on or off: what a finished message does. The last choice is remembered in this browser.
     let sending = "auto";
     try { sending = localStorage.getItem(SENDING) === "review" ? "review" : "auto"; } catch (_) {}
@@ -90,7 +91,17 @@
       try { localStorage.setItem(SENDING, sending); } catch (_) {}
     }
     setAuto(sending === "auto");
-    autoBox.addEventListener("change", () => setAuto(autoBox.checked)); // a tap
+    /**
+     * The owner flips the switch. Off takes effect at once: what is being heard now waits for Send.
+     * @param {boolean} wanted true for auto send
+     */
+    function flip(wanted) {
+      setAuto(wanted);
+      if (wanted) return;
+      on = false;
+      if (phrase && !phrase.over()) { phrase.hold(); showMode(); }
+    }
+    autoBox.addEventListener("change", () => flip(autoBox.checked)); // a tap
     // A swipe: left turns auto send on, right turns it off. The click that follows a swipe must not flip it back.
     let from = null, swiped = false;
     autoSwitch.addEventListener("pointerdown", e => { from = e.clientX; swiped = false; try { autoSwitch.setPointerCapture(e.pointerId); } catch (_) {} });
@@ -99,7 +110,7 @@
       from = null;
       if (Math.abs(moved) < 12) return;
       swiped = true;
-      setAuto(moved < 0);
+      flip(moved < 0);
     });
     autoSwitch.addEventListener("click", e => { if (swiped) { e.preventDefault(); swiped = false; } });
 
@@ -148,7 +159,6 @@
     // ---------- Listening ----------
     // on: hands free is running (listen, send, read the answer, listen again). phrase: the message being heard.
     // speaking: an answer is being read, and ☁️ has become ✋.
-    let on = false, phrase = null, speaking = false;
     const Ear = () => window.VoiceEar;
     /**
      * @returns {boolean} true when speech can go to Whisper

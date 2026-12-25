@@ -62,3 +62,12 @@ console.log("page-maker ok");
   assert.strictEqual(run([...of(0.002, 500), ...of(0.013, 1000), ...of(0.002, 3000)])[0], "end", "a quiet voice is heard");
   console.log("voice-ear ok");
 }
+
+// ---------- Talk: Whisper echoing its own hint is not speech (js/voice-talk.js) ----------
+{
+  const { isEcho } = require("../js/voice-talk.js");
+  const hint = C.NAMES_HEARD + " Folder: Learning.";
+  assert.ok(isEcho("Folder, LangChain, nodes, and the", hint), "hint words only");
+  assert.ok(!isEcho("Explain LangChain nodes", hint) && !isEcho("LangGraph edges", hint), "a real question is kept");
+  console.log("voice-talk ok");
+}

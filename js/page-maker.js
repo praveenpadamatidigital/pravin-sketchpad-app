@@ -65,12 +65,14 @@
   // Speech to text by Whisper on Groq, with the Groq key already kept here. The names help it spell them right.
   const whisper = {
     ready: () => window.AskAi.hasKey("groq"),
+    /** @returns {string} the words Whisper is told to expect, so that it spells them right */
+    hint: () => window.PageMakerCore.NAMES_HEARD + " Folder: " + (folder.value || "") + ".",
     async text(recording) {
       const form = new FormData();
       form.append("file", recording, "speech." + (/mp4/.test(recording.type) ? "mp4" : /ogg/.test(recording.type) ? "ogg" : "webm"));
       form.append("model", "whisper-large-v3-turbo");
       form.append("language", "en");
-      form.append("prompt", window.PageMakerCore.NAMES_HEARD + " Folder: " + (folder.value || "") + ".");
+      form.append("prompt", whisper.hint());
       const res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions",
         { method: "POST", headers: { Authorization: "Bearer " + localStorage.getItem(KEY + "groq") }, body: form })
         .catch(() => { throw new Error("I could not reach Groq to hear that. Check the internet connection."); });
