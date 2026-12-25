@@ -30,6 +30,8 @@
   const BUSY_MIC = "The microphone is busy or missing. End any call and try again.";
   const BLOCKED = "The microphone is blocked. Allow it in the browser's site settings.";
 
+  const RETRIES = 3;      // restarts to try when the recognition refuses after it had already heard words
+
   /**
    * Takes one spoken message into the text box. It never sends.
    * @param {object} options
@@ -50,7 +52,7 @@
     const useWhisper = !phoneOnly && !!(whisper && whisper.ready() && window.VoiceEar && window.VoiceEar.supported());
     const before = box.value.trim(), said = [];
     let live = "", held = false, stopped = false, edited = false, over = false, cancelled = false;
-    let ear = null, recognition = null, quiet = null, problem = "";
+    let ear = null, recognition = null, quiet = null, problem = "", refused = 0;
     /** @returns {string} the hint shown while listening */
     const waiting = () => auto ? "Listening. Pause 5 seconds to send." : "Listening. Pauses are fine. Tap ⏹ when you finish.";
     /**
@@ -80,6 +82,7 @@
       r.interimResults = true;
       r.onresult = e => {
         if (over) return;
+        refused = 0;
         const result = e.results[e.results.length - 1], words = fix(result[0].transcript.trim());
         if (got) return; // some phones send the final words twice
         if (result.isFinal) { got = true; said.push(words); live = said.join(" "); }
@@ -91,7 +94,12 @@
         if (e.error === "no-speech" || e.error === "aborted") return;
         failed = true;
         // with a recording, live words are only a preview: Whisper still writes the message
-        if (!useWhisper) { problem = e.error === "not-allowed" || e.error === "service-not-allowed" ? BLOCKED : "Voice stopped: " + e.error; end(null); }
+        if (useWhisper) return;
+        const denied = e.error === "not-allowed" || e.error === "service-not-allowed";
+        // Words already came, so the microphone is not blocked: some phones refuse a quick restart. Try again shortly.
+        if (live && ++refused <= RETRIES) return void setTimeout(() => { if (recognition === r && !over) preview(); }, 400);
+        problem = live ? "The phone stopped listening." : denied ? BLOCKED : "Voice stopped: " + e.error;
+        end(null);
       };
       r.onend = () => { if (recognition === r && !over && !failed) preview(); };
       try { r.start(); } catch (_) { if (!useWhisper) { problem = "Could not start the microphone. Try again."; end(null); } }

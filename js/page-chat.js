@@ -21,22 +21,23 @@
   // whisper (optional): { ready(), text(recording) } turns a recording into words, far better with technical names
   // than the browser's own recognition. Talk uses it when ready (js/voice-talk.js).
   // fresh(show) starts a new chat, keeping a summary of this one. full() says why nothing more can be sent, or "".
-  function create({ send, whisper, fresh, full }) {
+  function create({ send, whisper, fresh, full, store }) {
     document.head.appendChild(el("style", { textContent:
       ".pm .log{flex:1 1 0;min-height:80px;overflow-y:auto;font-size:15px;line-height:1.45}.pm .log>div{white-space:pre-wrap;margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--bg-base);width:fit-content;max-width:92%}" +
       ".pm .log>.you{margin-left:auto;background:#E07B10;color:#111;cursor:pointer}.pm .log a{display:block;padding:8px 0}" +
       ".pm .log>.summary{max-width:100%;border:1px dashed #E07B10;font-size:14px}.pm .log>.old{max-width:100%;width:100%;box-sizing:border-box}.pm .log>.old>summary{min-height:36px}" +
       ".pm .old>div{white-space:pre-wrap;margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--bg-base)}.pm .old>.you{background:#E07B10;color:#111}" +
       ".pm .log .btn{display:block;margin-top:8px;min-height:44px}.pm .chat{display:flex;flex-direction:column;flex:1 0 auto;min-height:0}" +
-      ".pm .tools{display:flex;gap:6px;align-items:center;margin-top:6px}.pm .tools .btn{min-height:44px;min-width:44px;padding:4px 8px;white-space:nowrap}" +
-      ".pm .tools :is(select,textarea){flex:1;min-width:0;margin:0}.pm .tools .talk{font-size:22px;border-color:#E07B10}.pm .tools .send{margin-left:auto;min-width:80px;font-weight:700;background:#E07B10;border-color:#E07B10;color:#111}" +
-      ".pm .tools .on{background:#E07B10;color:#111}" +
-      ".pm .tools textarea{max-height:40vh;resize:none}" +
-      // the slide switch: a small track with a knob that sits left when on (orange) and right when off. The whole label is the tap area.
-      ".pm .tools .auto{display:flex;gap:6px;align-items:center;min-height:44px;font-size:13px;cursor:pointer;white-space:nowrap;touch-action:pan-y;user-select:none}" +
-      ".pm .tools .auto input{appearance:none;-webkit-appearance:none;width:36px;height:20px;flex:none;margin:0;padding:0;border:0;border-radius:10px;background:#55607f;position:relative;cursor:pointer}" +
-      ".pm .tools .auto input::after{content:'';position:absolute;top:2px;left:18px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}" +
-      ".pm .tools .auto input:checked{background:#E07B10}.pm .tools .auto input:checked::after{left:2px}" +
+      // the input, as in the Claude app: one rounded box, the words on top and a slim bar of controls inside its lower edge
+      ".pm .composer{position:relative;margin-top:4px;padding:2px 6px 4px;border:1px solid var(--border-strong);border-radius:18px;background:var(--bg-base)}" +
+      ".pm .composer textarea{margin:0;padding:6px 4px;border:0;background:transparent;outline:none;max-height:20vh;resize:none}.pm .composer>p{margin:0 4px}" +
+      ".pm .bar{display:flex;align-items:center;gap:4px}.pm .bar .btn{flex:none;min-height:36px;min-width:36px;padding:2px 6px;border-radius:18px;white-space:nowrap}" +
+      ".pm .bar select{flex:1 1 0;min-width:0;width:auto;margin:0;padding:4px 0;border:0;background:var(--bg-base);font-size:13px}" +
+      ".pm .bar .plus{font-size:20px}.pm .bar .talk{font-size:20px;border-color:#E07B10}.pm .bar .send{min-width:44px;font-weight:700;background:#E07B10;border-color:#E07B10;color:#111}" +
+      ".pm .bar .on,.pm .menu .on{background:#E07B10;color:#111}" +
+      // the "+" menu opens over the chat and closes again, so it takes no reading room
+      ".pm .menu{position:absolute;left:0;right:0;bottom:calc(100% + 4px);z-index:3;overflow-y:auto;box-sizing:border-box;padding:8px;border-radius:14px;border:1px solid var(--border-strong);background:var(--bg-elevated);box-shadow:0 -6px 24px rgba(0,0,0,.45)}" +
+      ".pm .menu .tools{display:flex;flex-wrap:wrap;gap:6px}.pm .menu .tools .btn{flex:1 1 30%;min-height:44px;padding:4px 8px;white-space:nowrap}.pm .menu .tools select{flex:1 1 100%}" +
       ".pm .state{display:flex;gap:8px;align-items:center}.pm .dot{flex:none;width:14px;height:14px;border-radius:50%;display:none}" +
       ".pm .dot[data-state]{display:block;background:#E07B10}.pm .dot[data-state=listening]{background:#e5484d;animation:pm-pulse 1.2s infinite}" +
       ".pm .dot[data-state=hearing]{background:#3ecf5e}@keyframes pm-pulse{50%{opacity:.3}}" }));
@@ -51,7 +52,7 @@
      * @param {string} [kind] dot state: listening, hearing or working
      */
     const say = (words, kind) => { hint.textContent = words || ""; if (kind) dot.dataset.state = kind; else delete dot.dataset.state; };
-    const input = el("textarea", { rows: 2, placeholder: "Type or speak a topic", enterKeyHint: "send" });
+    const input = el("textarea", { rows: 1, placeholder: "Type or speak a topic", enterKeyHint: "send" });
     // The same icons, in the same place beside the box, as in Ask AI (js/tour.js).
     const talk = button("☁️", "Talk: speak with the AI, hands free");
     // Auto send is one small slide switch: knob LEFT is on (a pause sends), knob RIGHT is off (read, then tap Send).
@@ -63,8 +64,8 @@
     const submitBtn = button("Send ➤", "Send (Enter)");
     submitBtn.classList.add("send");
     talk.classList.add("talk");
-    const sound = button("🔊", "Read answers aloud"), voice = el("select", { title: "Voice that reads aloud" });
-    const files = button("📎", "Attach notes or code"), folder = button("📁", "Attach a folder"), drop = button("✕", "Remove all attached files");
+    const sound = button("🔊 Read aloud", "Read answers aloud"), voice = el("select", { title: "Voice that reads aloud" });
+    const files = button("📎 Files", "Attach notes or code"), folder = button("📁 Folder", "Attach a folder"), drop = button("✕ Remove", "Remove all attached files");
     const attached = el("p", { className: "say" });
     const picker = whole => {
       const p = el("input", { type: "file", multiple: true, hidden: true, webkitdirectory: whole });
@@ -72,11 +73,29 @@
       return p;
     };
     const filePicker = picker(false), folderPicker = picker(true);
-    const keep = button("💾", "Save this chat to a file"), newChat = button("✚", "New chat, keeping a short summary of this one");
+    const keep = button("💾 Save chat", "Save this chat to a file"), newChat = button("✚ New chat", "New chat, keeping a short summary of this one");
+    const plus = button("+", "More: new chat, save, attach, voice and settings");
+    plus.classList.add("plus");
+    plus.setAttribute("aria-expanded", "false");
+    const menu = el("div", { className: "menu", hidden: true }, el("div", { className: "tools extras" }, newChat, keep, sound, files, folder, drop, voice));
+    const bar = el("div", { className: "bar" }, plus, autoSwitch, talk, submitBtn);
+    const composer = el("div", { className: "composer" }, menu, attached, input, bar);
     const element = el("div", { className: "chat" }, log, progress,
-      el("div", { className: "tools extras" }, newChat, keep, sound, voice, files, folder, drop), attached, state,
-      el("div", { className: "tools" }, input),
-      el("div", { className: "tools" }, talk, autoSwitch, submitBtn), filePicker, folderPicker);
+      // only the status sits between the chat and the input box; every control is inside or behind that box
+      state, composer, filePicker, folderPicker);
+    /**
+     * Opens or closes the "+" menu, no taller than the room above the input box.
+     * @param {boolean} [open] left out: the other of what it is now
+     */
+    function showMenu(open = menu.hidden) {
+      menu.hidden = !open;
+      plus.setAttribute("aria-expanded", String(open));
+      if (open) menu.style.maxHeight = Math.max(160, composer.getBoundingClientRect().top - element.getBoundingClientRect().top - 8) + "px";
+    }
+    plus.addEventListener("click", () => showMenu());
+    // touching the chat or the text closes the menu, and so does a button in its first row
+    for (const area of [log, input]) area.addEventListener("pointerdown", () => showMenu(false));
+    menu.firstChild.addEventListener("click", e => { if (e.target.closest("button") && e.target !== sound) showMenu(false); });
     /** Makes the text box as tall as its text. */
     const grow = () => { input.style.height = "auto"; if (input.scrollHeight) input.style.height = input.scrollHeight + 4 + "px"; input.scrollTop = input.scrollHeight; };
 
@@ -90,7 +109,8 @@
      */
     function setAuto(on) {
       autoBox.checked = on;
-      autoName.textContent = on ? "Auto send on" : "Auto send off";
+      autoName.textContent = "Auto";
+      autoBox.setAttribute("aria-label", on ? "Auto send on" : "Auto send off");
       sending = on ? "auto" : "review";
       try { localStorage.setItem(SENDING, sending); } catch (_) {}
     }
@@ -149,7 +169,7 @@
         voices.speak(parts[i], { rate: 1, onend: go, onerror: cut => { if (!cut) go(); } });
       })(0);
     }
-    function showSound() { sound.textContent = aloud ? "🔊" : "🔇"; }
+    function showSound() { sound.textContent = aloud ? "🔊 Read aloud on" : "🔇 Read aloud off"; }
     sound.addEventListener("click", () => { aloud = !aloud; try { localStorage.setItem(ALOUD, aloud ? "on" : "off"); } catch (_) {} if (!aloud) hush(); showSound(); });
     showSound();
     sound.hidden = voice.hidden = !voices;
@@ -306,16 +326,23 @@
         "## " + (b.classList.contains("you") ? "Me" : b.classList.contains("summary") ? "Summary" : "Model") + "\n\n" +
         [...b.childNodes].filter(n => n.nodeName !== "BUTTON").map(n => n.textContent).join("").trim()).join("\n\n");
     }
-    /** Downloads the conversation as a .md file, named by date and time. */
-    function saveChat() {
+    /**
+     * Saves the conversation as a .md file, named by date and time, in the private GitHub data (store()).
+     * Says where it went, or that it failed; the chat itself is left as it is either way.
+     * @returns {Promise<void>}
+     */
+    async function saveChat() {
       const text = transcript();
       if (!text) return show.note("There is nothing to save yet.");
       const now = new Date(), two = n => String(n).padStart(2, "0");
-      const name = "chat-" + now.getFullYear() + "-" + two(now.getMonth() + 1) + "-" + two(now.getDate()) + "-" + two(now.getHours()) + two(now.getMinutes()) + ".md";
-      const url = URL.createObjectURL(new Blob(["# Make page chat\n\n" + text + "\n"], { type: "text/markdown" }));
-      el("a", { href: url, download: name }).click();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-      say("Saved " + name);
+      const name = "chat-" + now.getFullYear() + "-" + two(now.getMonth() + 1) + "-" + two(now.getDate()) + "-" + two(now.getHours()) + two(now.getMinutes()) + two(now.getSeconds()) + ".md";
+      say("Saving the chat to GitHub…", "working");
+      let words;
+      try { words = "Chat saved in your private GitHub: " + await store(name, "# Make page chat\n\n" + text + "\n"); }
+      catch (e) { words = "The chat was NOT saved. " + e.message + " It is still here, so try Save again."; }
+      say("");
+      add("saved", words); // not part of the conversation, so a later save leaves it out
+      log.scrollTop = log.scrollHeight;
     }
     /** Starts a new chat, if nothing is running. */
     function startNew() {
@@ -354,6 +381,7 @@
       if (phrase) { if (!phrase.over()) { phrase.hold(); showMode(); } return; } // still speaking: finish first, then Send
       const typed = input.value.trim();
       if (!typed || busy) return;
+      showMenu(false);
       const why = full && full();
       if (why) return blocked(why); // the words stay in the box for the new chat
       hush();
@@ -375,7 +403,14 @@
     input.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy) submit(); } });
 
     showAttached(0);
-    return { element, show, stopVoice: () => stopVoice(), refresh: () => showAttached(0), lock: on => { busy = on; submitBtn.disabled = on; } };
+    /**
+     * Puts the page maker's own controls in place: the model name in the bar, the rest in the "+" menu.
+     * @param {HTMLSelectElement} model the model picker
+     * @param {HTMLElement[]} settings rows for the menu
+     * @param {HTMLElement} notice shown above the input box when needed (the key box)
+     */
+    const place = (model, settings, notice) => { bar.insertBefore(model, autoSwitch); menu.append(...settings); element.insertBefore(notice, composer); };
+    return { element, place, show, stopVoice: () => stopVoice(), refresh: () => showAttached(0), lock: on => { busy = on; submitBtn.disabled = on; } };
   }
 
   if (typeof module !== "undefined") module.exports = { fixNames, pieces };

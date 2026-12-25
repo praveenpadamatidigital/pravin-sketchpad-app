@@ -1411,6 +1411,15 @@
       return jsonResponse({ ok: true, files: sall.sort() });
     }
     // "Make page" (js/page-maker.js): a finished board and its note, saved as new files. Nothing is overwritten.
+    // A chat from Make page, kept as .md in <folder>/chat-logs/ of the owner's private data repo (never in this app's repo).
+    if (pathname === "/api/chat-log" && method === "POST") {
+      var cl = parseJson(await bodyOf(input, init)) || {};
+      var cfd = DOMAINS.find(function (f) { return f.folder === cl.folder; });
+      if (!cfd || !/^chat-[0-9-]+\.md$/.test(cl.name || "") || typeof cl.content !== "string") return jsonResponse({ ok: false, error: "folder, name and content are required" }, 400);
+      var cpath = cfd.dir + "/chat-logs/" + cl.name;
+      await ghPutFile(cpath, cl.content, "Sketchpad: save chat " + cpath);
+      return jsonResponse({ ok: true, path: cpath });
+    }
     if (pathname === "/api/pages/import" && method === "POST") {
       patient++;
       try {
