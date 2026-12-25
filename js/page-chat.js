@@ -26,7 +26,7 @@
       ".pm .log .btn{display:block;margin-top:8px;min-height:44px}.pm .chat{display:flex;flex-direction:column;flex:1 0 auto;min-height:0}" +
       ".pm .tools{display:flex;gap:6px;align-items:center;margin-top:6px}.pm .tools .btn{min-height:44px;min-width:44px;padding:4px 8px;white-space:nowrap}" +
       ".pm .tools :is(select,textarea){flex:1;min-width:0;margin:0}.pm .tools .talk{font-size:22px;border-color:#E07B10}.pm .tools .send{margin-left:auto;min-width:80px;font-weight:700;background:#E07B10;border-color:#E07B10;color:#111}" +
-      ".pm .tools .on{background:#E07B10;color:#111}" }));
+      ".pm .tools .on{background:#E07B10;color:#111}" + (window.RichText ? window.RichText.CSS : "") }));
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     const log = el("div", { className: "log" });
     log.setAttribute("aria-live", "polite");
@@ -261,11 +261,17 @@
       const bubble = el("div", { className: kind }, text, ...kids);
       log.append(bubble);
       log.scrollTop = log.scrollHeight;
-      if (kind !== "you") waiting.push(text);
+      if (kind !== "you" && text) waiting.push(text);
+      return bubble;
     }
     const show = {
       you: text => { input.value = ""; add("you", text); },
-      model: text => { if (text) add("model", text); },
+      // a reply is shown with its formatting and diagrams; only its words are read aloud
+      model: text => {
+        if (!text) return;
+        const rich = window.RichText, bubble = add("model", rich ? "" : text, ...(rich ? rich.render(text) : []));
+        if (rich) { bubble.classList.add("rich"); waiting.push(rich.spoken(text)); log.scrollTop = bubble.offsetTop - log.offsetTop; } // a long reply is read from its start
+      },
       note: text => add("note", text),
       // A complete, checked page that waits for a tap. create() saves it and resolves to the new page.
       draft: (summary, create) => {

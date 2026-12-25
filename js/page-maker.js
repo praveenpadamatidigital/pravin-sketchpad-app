@@ -24,7 +24,13 @@
   // The window looks and sits like the Ask AI window: it uses the same CSS classes (js/tour.js).
   const style = el("style", { textContent:
     ".tour-bar.pm{display:flex;flex-direction:column;height:88vh;max-height:88dvh;z-index:1201}.tour-bar.pm.side{height:auto;max-height:none}" +
-    ".tour-bar.pm[hidden]{display:none}.pm p{margin:4px 0;font-size:12px;opacity:.8}.pm p:empty{display:none}.pm a{color:var(--accent)}.pm>*{flex-shrink:0}" +
+    ".tour-bar.pm[hidden]{display:none}.pm p{margin:4px 0;font-size:12px;opacity:.8}.pm p:empty{display:none}.pm a{color:var(--accent)}.pm>*{flex-shrink:0}.pm .tour-head{align-items:center}.pm .tour-head span{margin-right:auto}" +
+    ".pm .grip{display:none}.pm.side:not(.full) .grip{display:block;position:absolute;left:0;top:0;bottom:0;width:18px;cursor:ew-resize;touch-action:none}" +
+    ".pm.side:not(.full) .grip::after{content:'';position:absolute;left:4px;top:45%;width:5px;height:56px;border-radius:3px;background:#E07B10}" +
+    ".pm.side:not(.full){padding-left:20px}" +
+    // full screen: only the conversation, in a column that is easy to read
+    ".tour-bar.pm.full{top:0;right:0;bottom:0;left:0;width:auto;max-width:none;height:auto;max-height:none;margin:0;border-radius:0;border-width:0;z-index:2000;padding-inline:max(10px,calc((100% - 900px) / 2))}" +
+    ".pm.full>p,.pm.full>details{display:none}.pm.full .log{font-size:17px}.pm.full .log>.model{max-width:100%}" +
     ".pm :is(textarea,input,select){display:block;width:100%;box-sizing:border-box;margin:4px 0;padding:8px;font:inherit;font-size:16px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-base);color:var(--text-primary)}" +
     ".pm .pick{display:flex;gap:6px}.pm .pick select{flex:1;min-width:0}" +
     ".pm summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:14px}" +
@@ -48,6 +54,10 @@
   const go = el("button", { type: "button", className: "btn", textContent: "Make page" });
   const close = el("button", { type: "button", className: "btn", textContent: "✕ Close" });
   const size = el("button", { type: "button", className: "btn", textContent: "▁", title: "Minimise, to see the drawing" });
+  const full = el("button", { type: "button", className: "btn", textContent: "⛶", title: "Expand to full screen, to read" });
+  full.setAttribute("aria-label", full.title);
+  // the left edge of the side window, dragged to make it wider or narrower
+  const grip = el("div", { className: "grip", title: "Drag to widen" });
   // Speech to text by Whisper on Groq, with the Groq key already kept here. The names help it spell them right.
   const whisper = {
     ready: () => window.AskAi.hasKey("groq"),
@@ -70,8 +80,8 @@
     el("p", { textContent: "Or choose a text file:" }), file,
     say, el("div", { className: "row" }, go));
   const box = el("div", { className: "tour-bar chatting pm", hidden: true },
-    el("div", { className: "tour-head" }, el("span", { textContent: "🪄 Make page" }), size, close),
-    el("div", { className: "pick" }, folder, pick), key, about, chat.element, own);
+    el("div", { className: "tour-head" }, el("span", { textContent: "🪄 Make page" }), full, size, close),
+    el("div", { className: "pick" }, folder, pick), key, about, chat.element, own, grip);
   (document.querySelector(".app") || document.body).appendChild(box);
 
   // A column beside the board on a wide screen; a tall window at the bottom on a phone held upright.
@@ -79,6 +89,11 @@
   function layout() {
     const side = !box.hidden && !box.classList.contains("mini") && wide.matches;
     box.classList.toggle("side", side);
+    // the width the owner dragged to, taken back when this window leaves the side, so that Ask AI keeps its own
+    let width = 0;
+    try { width = +localStorage.getItem(WIDTH) || 0; } catch (_) {}
+    if (side && width) document.body.style.setProperty("--tour-w", fit(width) + "px");
+    else document.body.style.removeProperty("--tour-w");
     document.body.classList.toggle("pm-on", !box.hidden && !box.classList.contains("mini"));
     if (document.body.classList.contains("tour-side") !== side) {
       document.body.classList.toggle("tour-side", side);
@@ -86,13 +101,43 @@
     }
   }
   wide.addEventListener("change", () => { if (!box.hidden) layout(); });
+  const WIDTH = "sketchpad_page_width_v1", fit = w => Math.round(Math.max(280, Math.min(w, window.innerWidth - 60)));
+  function expand(on) {
+    box.classList.toggle("full", on);
+    full.textContent = on ? "⤡" : "⛶";
+    full.title = on ? "Back to the whiteboard" : "Expand to full screen, to read";
+    full.setAttribute("aria-label", full.title);
+  }
+  full.addEventListener("click", () => {
+    box.classList.remove("mini");
+    size.textContent = "▁";
+    expand(!box.classList.contains("full"));
+    layout();
+  });
+  grip.addEventListener("pointerdown", down => {
+    down.preventDefault();
+    grip.setPointerCapture(down.pointerId);
+    const move = e => document.body.style.setProperty("--tour-w", fit(window.innerWidth - e.clientX) + "px");
+    const up = e => {
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", up);
+      grip.removeEventListener("pointercancel", up);
+      if (e.type === "pointerup") try { localStorage.setItem(WIDTH, fit(window.innerWidth - e.clientX)); } catch (_) {}
+      layout();
+      window.dispatchEvent(new Event("resize")); // the board measures its new width
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", up);
+    grip.addEventListener("pointercancel", up);
+  });
   function hide() {
     if (box.hidden) return;
+    expand(false);
     chat.stopVoice(); // the microphone and the voice are never left on behind a closed window
     box.hidden = true;
     layout();
   }
-  size.addEventListener("click", () => { size.textContent = box.classList.toggle("mini") ? "⤢" : "▁"; layout(); });
+  size.addEventListener("click", () => { expand(false); size.textContent = box.classList.toggle("mini") ? "⤢" : "▁"; layout(); });
   // Ask AI or the Tour takes the same place, so this window makes way for it.
   document.addEventListener("click", e => { if (e.target.closest && e.target.closest("#askAiBtn,#tourBtn")) hide(); }, true);
 
