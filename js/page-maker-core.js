@@ -2,6 +2,7 @@
  * page-maker-core.js
  * One job: turn an open model's reply into a whiteboard page and note. No screen or network code.
  * The functions are copied from the laptop's tools/make-page.js; change both together.
+ * The chat functions at the end are online only, so the laptop tool does not have them.
  */
 (function () {
 "use strict";
@@ -189,7 +190,54 @@ function pickSource(files, prompt) {
   return found.filter(f => f.dir * 10 + f.name === best).map(f => f.path);
 }
 
-const PageMakerCore = { pickSource, messages, split, parse, repair, check, board, note };
+// ---- Chat: the model puts the note and the page between fixed markers, so the app can pick them up. ----
+const NOTES = "===NOTES===", PAGE = "===PAGE===", END = "===END===";
+
+const CHAT = `You chat with the owner to make pages for their learning whiteboard. Follow the owner's rules below.
+When the owner names a topic, gives material or asks for a page or a change to one, do not ask to confirm: reply with
+one short sentence, then exactly these blocks and nothing after them:
+${NOTES}
+(the note in Markdown, under 600 words: "## In one minute", "## Try first", "## How it works" with one "### " heading per
+box using the box's name, "## When something fails", "## Interview questions"; code examples go here)
+${PAGE}
+(the drawing as one JSON object, described below)
+${END}
+For a plain question, or when you cannot tell what to draw, answer normally with no markers.
+Without material, write from your own knowledge and say only what you are sure of; this replaces the rules about using
+only given facts. No links. Every arrow has a label that says what is passed.`;
+
+function chatSystem(rules) {
+  const shape = FORMAT.slice(FORMAT.indexOf("{"), FORMAT.indexOf("Rules:")) + FORMAT.slice(FORMAT.indexOf("Rules:"), FORMAT.indexOf("Drop greetings"));
+  return CHAT + "\n\nThe JSON:\n" + shape + "\nThe owner's rules:\n" + String(rules || "").slice(0, MAX_RULES);
+}
+
+// What a finished reply holds: plain talk, or a note and a page draft, with every reason it cannot be used yet.
+function extract(reply, finish) {
+  const text = String(reply).replace(/<think>[\s\S]*?<\/think>/g, "");
+  const n = text.indexOf(NOTES), p = text.indexOf(PAGE);
+  if (n < 0 && p < 0 && !/"boxes"\s*:/.test(text)) return { kind: "chat", text: text.trim() };
+  const e = text.indexOf(END), starts = [n, p].filter(i => i >= 0);
+  const said = starts.length ? text.slice(0, Math.min(...starts)).trim() : "";
+  const notes = n >= 0 && p > n ? text.slice(n + NOTES.length, p).trim().replace(/^```(markdown|md)?\n([\s\S]*)\n```$/, "$2") : "";
+  let draft = null;
+  const problems = [];
+  try { draft = parse(text.slice(p >= 0 ? p + PAGE.length : 0, e > p ? e : undefined)); } catch (_) {}
+  if (finish === "length") problems.push("The reply was cut off. Write it again, shorter.");
+  else if (!draft) problems.push("The page JSON after " + PAGE + " is missing, unfinished or not valid.");
+  else { repair(draft); problems.push(...check(draft)); }
+  if (notes.length < 100) problems.push("The note between " + NOTES + " and " + PAGE + " is missing or too short.");
+  return { kind: "page", said, notes, draft, problems };
+}
+
+// The model's note under our own title, board link and warning. Links it wrote are removed outside code, as they may be invented.
+function chatNote(d, notes, model) {
+  const body = String(notes).split("```").map((part, i) => i % 2 ? part :
+    part.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/https?:\/\/[^\s)>\]]+/g, "")).join("```").replace(/^\s*# .*\n+/, "").trim();
+  return ["# " + clean(d.title), "", "[Board](/?page=" + d.id + ")", "",
+    "_Written by " + model + " in a chat. Not checked and no verified sources: check it before you rely on it._", "", body, ""].join("\n");
+}
+
+const PageMakerCore = { pickSource, messages, split, parse, repair, check, board, note, chatSystem, extract, chatNote };
 if (typeof module !== "undefined") module.exports = PageMakerCore;
 else window.PageMakerCore = PageMakerCore;
 })();

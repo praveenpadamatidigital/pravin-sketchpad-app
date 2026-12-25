@@ -1,14 +1,15 @@
 /*
  * page-maker.js
- * One job: the "Make page" window. Text goes to the chosen open model (see SERVICES) with the user's own key, and the
- * page and note it writes are saved to the private data repository (POST /api/pages/import).
+ * One job: the "Make page" window. A chat (js/page-chat.js) or the user's own text goes to the chosen open model
+ * (see SERVICES) with the user's own key, and the page and note it writes are saved to the private data repository
+ * (POST /api/pages/import).
  * Nothing goes through any other server. The page rules are in js/page-maker-core.js.
  */
 (function () {
   "use strict";
   const anchor = document.getElementById("newPageBtn");
   // Online only: the laptop server has no import route and has its own page maker (Make-Page.bat).
-  if (!window.__sketchpadCloudMode || !anchor || !window.PageMakerCore || !window.AskAi || !window.FreeModels) return;
+  if (!window.__sketchpadCloudMode || !anchor || !window.PageMakerCore || !window.PageChat || !window.AskAi || !window.FreeModels) return;
 
   const KEY = "sketchpad_ai_key_v1_", CHOICE = "sketchpad_page_model_v1", MOST = 3;
   // To add a service: one entry here. The key names are shared with Ask AI. The first entry is the default.
@@ -23,10 +24,11 @@
     ".pm{width:min(560px,94vw);max-height:92vh;box-sizing:border-box;padding:14px;border-radius:14px;border:1px solid var(--border-strong);background:var(--bg-elevated);color:var(--text-primary)}" +
     ".pm::backdrop{background:rgba(0,0,0,.6)}.pm h3{margin:0 0 6px}.pm p{margin:6px 0;font-size:13px;opacity:.8}.pm a{color:var(--accent)}" +
     ".pm :is(textarea,input,select){display:block;width:100%;box-sizing:border-box;margin:6px 0;padding:8px;font:inherit;font-size:16px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-base);color:var(--text-primary)}" +
+    ".pm summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:14px}" +
     ".pm .row{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}.pm .btn{min-height:44px}.pm .say{white-space:pre-line;font-size:14px;opacity:1}" });
   document.head.appendChild(style);
 
-  const open = el("button", { type: "button", className: "btn", id: "makePageBtn", textContent: "🪄 Make page", title: "Turn a lesson or chapter into a page and a note" });
+  const open = el("button", { type: "button", className: "btn", id: "makePageBtn", textContent: "🪄 Make page", title: "Chat, or give a lesson or chapter, to make a page and a note" });
   anchor.after(open);
 
   const text = el("textarea", { rows: 8, placeholder: "Paste a lesson or book chapter here" });
@@ -40,14 +42,18 @@
   const say = el("p", { className: "say" });
   const go = el("button", { type: "button", className: "btn", textContent: "Make page" });
   const close = el("button", { type: "button", className: "btn", textContent: "Close" });
-  const box = el("dialog", { className: "pm" }, el("h3", { textContent: "Make a page" }), ask, found,
+  const chat = window.PageChat.create({ send: chatSend });
+  const own = el("details", {}, el("summary", { textContent: "Or make from your own text, file or GitHub" }), ask, found,
     el("p", { textContent: "Or paste text:" }), text,
-    el("p", { textContent: "Or choose a text file:" }), file, folder, pick, key, about,
-    say, el("div", { className: "row" }, close, go));
+    el("p", { textContent: "Or choose a text file:" }), file,
+    say, el("div", { className: "row" }, go));
+  const box = el("dialog", { className: "pm" }, el("h3", { textContent: "Make a page" }), folder, pick, key, about,
+    chat.element, own, el("div", { className: "row" }, close));
   document.body.appendChild(box);
 
   let from = "pasted text", busy = false, sources = [], asked = "";
-  const status = message => { say.textContent = message; };
+  let say2 = null; // while the chat is working, progress messages go there
+  const status = message => { if (say2) say2(message); else say.textContent = message; };
 
   // The choice is "groq" or the name of a free OpenRouter model.
   const provider = () => (pick.value === "groq" ? "groq" : "openrouter");
@@ -63,7 +69,7 @@
   function showService() {
     key.hidden = window.AskAi.hasKey(provider());
     key.placeholder = "Your " + service().name + " key (kept only in this browser)";
-    about.textContent = "The text is sent to " + service().name + " with your key." +
+    about.textContent = "What you type or give here is sent to " + service().name + " with your key." +
       (provider() === "openrouter" ? " Free models there may keep or learn from it." : "") + " The page and note are saved to your private GitHub data.";
   }
   fillModels([]);
@@ -128,22 +134,22 @@
 
   const wait = seconds => new Promise(r => setTimeout(r, seconds * 1000));
 
-  let answeredBy = "";
-  async function model(messages, again) {
+  let answeredBy = "", finish = "";
+  async function model(messages, again, extra) {
     const id = provider(), to = service();
     const res = await fetch(to.url, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + localStorage.getItem(KEY + id) },
-      body: JSON.stringify({ model: to.model, messages, temperature: 0.2, ...to.extra })
+      body: JSON.stringify({ model: to.model, messages, temperature: 0.2, ...(extra || to.extra) })
     }).catch(() => { throw new Error("I could not reach " + to.name + ". Check the internet connection."); });
     if (res.status === 429 && !again) {
       const seconds = Number(res.headers.get("retry-after")) || 65;
-      if (seconds <= 120) { status("Free limit for this minute. Waiting " + seconds + " seconds…"); await wait(seconds); return model(messages, true); }
+      if (seconds <= 120) { status("Free limit for this minute. Waiting " + seconds + " seconds…"); await wait(seconds); return model(messages, true, extra); }
     }
     if (res.status === 401) { window.AskAi.setKey(id, ""); key.hidden = false; throw new Error(to.name + " did not accept the key. Paste it again."); }
     const reply = await res.json().catch(() => ({}));
     const content = reply.choices && reply.choices[0] && reply.choices[0].message && reply.choices[0].message.content;
-    if (res.ok && content) { answeredBy = reply.model || to.model; return content; }
+    if (res.ok && content) { answeredBy = reply.model || to.model; finish = reply.choices[0].finish_reason || ""; return content; }
     if (res.status === 413) throw new Error("That is too much text for the free limit. Use a shorter piece.");
     if (res.status === 429) throw new Error("The free limit is reached for now. Try later, or choose the other model.");
     const why = String((reply.error && reply.error.message) || "").slice(0, 200);
@@ -163,22 +169,78 @@
     }
     if (problems.length) throw new Error("The model's draft was not good enough, so nothing was saved. Try again.");
     const links = [...new Set(part.match(/https?:\/\/[^\s)\]>"']+/g) || [])];
-    const page = core.board(draft, folder.value, new Date().toISOString(), [source]);
+    return save(draft, core.note(draft, links, answeredBy, [source]), source, folder.value);
+  }
+
+  async function save(draft, md, source, into) {
+    const page = window.PageMakerCore.board(draft, into, new Date().toISOString(), [source]);
     const res = await fetch("/api/pages/import", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ folder: folder.value, page, md: core.note(draft, links, answeredBy, [source]) }) });
+      body: JSON.stringify({ folder: into, page, md }) });
     const saved = await res.json().catch(() => ({}));
     if (!saved.ok) throw new Error("The page was made but not saved: " + (saved.error || res.status));
     return saved;
   }
 
-  go.addEventListener("click", async () => {
+  const lock = on => { busy = go.disabled = pick.disabled = on; chat.lock(on); };
+  function takeKey() {
     if (key.value.trim()) { window.AskAi.setKey(provider(), key.value); key.value = ""; key.hidden = true; }
+    if (!window.AskAi.hasKey(provider())) { key.hidden = false; return "Paste your " + service().name + " key in the box above first."; }
+    if (!folder.value) return "The folder list has not loaded. Check the GitHub connection.";
+    return "";
+  }
+
+  // One chat turn. A reply that holds a page is checked and sent back to be fixed if needed. It is saved, with no
+  // copying, only when the owner taps "Create page".
+  let rules = null;
+  const history = [];
+  async function chatSend(typed, show) {
+    if (busy) return false;
+    const missing = takeKey();
+    if (missing) { show.note(missing); return false; }
+    const core = window.PageMakerCore;
+    // Groq's free tier counts the reply room against its limit; chat replies are not forced to be JSON.
+    const extra = provider() === "groq" ? { max_tokens: 4500, reasoning_effort: "low" } : service().extra;
+    lock(true);
+    say2 = show.progress;
+    show.you(typed);
+    try {
+      if (rules === null) rules = (await fetch("/api/guide").then(r => r.json()).catch(() => ({}))).content || "";
+      const messages = [{ role: "system", content: core.chatSystem(rules) }, ...history.slice(-4), { role: "user", content: typed.slice(0, 13000) }];
+      const asked = messages.length;
+      for (let attempt = 1; ; attempt++) {
+        status(attempt === 1 ? "Writing…" : "The page was not complete. Asking the model to fix it…");
+        const reply = await model(messages, false, extra);
+        const got = core.extract(reply, finish);
+        if (got.kind === "chat") { show.model(got.text); history.push({ role: "user", content: typed.slice(0, 2000) }, { role: "assistant", content: got.text.slice(0, 2000) }); break; }
+        if (!got.problems.length) {
+          const by = answeredBy;
+          show.model(got.said);
+          show.draft("Ready: " + got.draft.title + "\nBoxes: " + got.draft.boxes.map(b => b.name).join(", ") +
+            "\nWritten by " + by + ". Not checked and no verified sources.",
+            () => save(got.draft, core.chatNote(got.draft, got.notes, by), "chat: " + typed.slice(0, 80), folder.value));
+          history.push({ role: "user", content: typed.slice(0, 2000) }, { role: "assistant",
+            content: "I drafted the page \"" + got.draft.title + "\" with these boxes: " + got.draft.boxes.map(b => b.name).join(", ") + "." });
+          break;
+        }
+        if (attempt === 3) throw new Error("The model did not give a complete page, so nothing was saved. Try again or choose another model. (" + got.problems[0] + ")");
+        messages.splice(asked, 2, { role: "assistant", content: reply.slice(0, 3000) },
+          { role: "user", content: "Fix these and send both blocks again, complete:\n- " + got.problems.join("\n- ") });
+      }
+    } catch (e) { show.note(e.message); }
+    say2 = null;
+    show.progress("");
+    lock(false);
+    return true;
+  }
+
+  go.addEventListener("click", async () => {
+    if (busy) return;
     if (ask.value.trim() !== asked) await fromPrompt();
     const material = text.value.trim();
     if (material.length < 200) return status("Choose a chapter, or paste at least a few paragraphs.");
-    if (!window.AskAi.hasKey(provider())) { key.hidden = false; return status("Paste your " + service().name + " key first."); }
-    if (!folder.value) return status("The folder list has not loaded. Check the GitHub connection.");
-    busy = go.disabled = pick.disabled = true;
+    const missing = takeKey();
+    if (missing) return status(missing);
+    lock(true);
     const parts = window.PageMakerCore.split(material), made = [], source = from;
     try {
       const rules = (await fetch("/api/guide").then(r => r.json()).catch(() => ({}))).content || "";
@@ -189,7 +251,7 @@
       }
       status("Saved. Written by " + answeredBy + "." + (parts.length > MOST ? " Only the first " + MOST + " parts were made; paste the rest next." : ""));
     } catch (e) { status(e.message); }
-    busy = go.disabled = pick.disabled = false;
+    lock(false);
     for (const page of made) say.append(el("br", {}), el("a", { href: "?page=" + encodeURIComponent(page.id), textContent: "Open “" + page.name + "”" }));
   });
 })();
