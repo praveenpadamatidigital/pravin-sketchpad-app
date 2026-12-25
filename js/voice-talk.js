@@ -25,6 +25,7 @@
     let live = "", held = false, stopped = false, edited = false, over = false, cancelled = false;
     let ear = null, recognition = null, quiet = null, problem = "";
     const waiting = () => auto ? "Listening. Pause 5 seconds to send." : "Listening. Pauses are fine. Tap ⏹ when you finish.";
+    // Writes the words after what was already in the box.
     function show(words) {
       if (edited) return; // the owner's own corrections are never overwritten
       box.value = [before, words].filter(Boolean).join(" ");
@@ -59,6 +60,7 @@
       try { r.start(); } catch (_) { if (!useWhisper) { problem = "Could not start the microphone. Try again."; end(null); } }
     }
 
+    // The message is over (pause, ⏹ or a hold): get Whisper's words, then report once to the caller.
     async function end(recording) {
       if (over) return;
       over = true;
@@ -75,8 +77,10 @@
       done({ words: filler ? "" : heard, filler: filler && !!heard, held, stopped, problem });
     }
 
+    // Stop listening now; the recording, if any, still goes to Whisper.
     function finish() { if (over) return; if (ear) ear.finish(); else end(null); }
 
+    // Start: record for Whisper when we can, otherwise use the phone's recognition alone.
     say("Starting the mic…", "working"); // words said before it is ready would be lost
     if (useWhisper) {
       const ready = () => { if (over || cancelled) return; say(waiting(), "listening"); preview(); };

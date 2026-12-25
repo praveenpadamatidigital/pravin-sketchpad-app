@@ -115,6 +115,7 @@
     box.style.height = box.style.maxHeight = h ? h + "px" : "";
     box.classList.toggle("short", !!h && h < 520);
   }
+  // Dragging the grip: sets the width beside the board, or the height at the bottom, and remembers it.
   grip.addEventListener("pointerdown", down => {
     down.preventDefault();
     grip.setPointerCapture(down.pointerId);
@@ -138,6 +139,7 @@
     grip.addEventListener("pointercancel", up);
   });
 
+  // ---------- Full screen: ⛶ to fill the screen, ⤡ to go back ----------
   function expand(on) {
     box.classList.toggle("full", on);
     full.textContent = on ? "⤡" : "⛶";

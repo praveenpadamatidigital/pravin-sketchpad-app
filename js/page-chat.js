@@ -63,6 +63,7 @@
     // the one text box grows with what is in it
     const grow = () => { input.style.height = "auto"; if (input.scrollHeight) input.style.height = input.scrollHeight + 4 + "px"; input.scrollTop = input.scrollHeight; };
 
+    // Auto-send or Review: what a finished message does. The last choice is remembered in this browser.
     let sending = "auto";
     try { sending = localStorage.getItem(SENDING) === "review" ? "review" : "auto"; } catch (_) {}
     function choose(wanted) {
@@ -124,6 +125,7 @@
     const canHear = () => !!(whisper && whisper.ready() && Ear() && Ear().supported());
     const NOTHING = "I heard nothing. If you are on a voice call, end it first: it can hold the microphone.";
     const CHECK = "Read it through, correct it if needed, then tap Send.";
+    // ☁️ start, ⏹ stop, ✋ interrupt: one button, showing what a tap will do now.
     function showMode() {
       const hearing = !!phrase && !phrase.over();
       talk.textContent = speaking ? "✋" : hearing ? "⏹" : "☁️";
@@ -131,6 +133,7 @@
       talk.setAttribute("aria-label", talk.title);
       talk.classList.toggle("on", speaking || hearing);
     }
+    // Ends hands free at once: drops the recording, stops reading aloud, shows why.
     function stopVoice(message) {
       on = speaking = false;
       if (phrase) phrase.cancel();
@@ -139,6 +142,7 @@
       showMode();
       say(message);
     }
+    // Takes one spoken message (js/voice-talk.js), then decides: send it, wait for Send, listen again, or stop.
     function listen() {
       if (phrase) phrase.cancel();
       speaking = false;
@@ -162,6 +166,7 @@
         } });
       showMode();
     }
+    // The ☁️ button: interrupt, stop, or start hands free.
     talk.addEventListener("click", () => {
       if (speaking) { hush(); listen(); return; } // ✋ interrupts the reading
       if (phrase && !phrase.over()) { on = false; phrase.stop(); showMode(); return; }
@@ -215,6 +220,7 @@
     };
 
     let busy = false;
+    // Sends what is in the box, reads the answer aloud and, when hands free is on, listens again.
     async function submit() {
       if (phrase) { if (!phrase.over()) { phrase.hold(); showMode(); } return; } // still speaking: finish first, then Send
       const typed = input.value.trim();
