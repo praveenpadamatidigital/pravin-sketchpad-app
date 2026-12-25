@@ -28,8 +28,12 @@
       ".pm .tools{display:flex;gap:6px;align-items:center;margin-top:6px}.pm .tools .btn{min-height:44px;min-width:44px;padding:4px 8px;white-space:nowrap}" +
       ".pm .tools :is(select,textarea){flex:1;min-width:0;margin:0}.pm .tools .talk{font-size:22px;border-color:#E07B10}.pm .tools .send{margin-left:auto;min-width:80px;font-weight:700;background:#E07B10;border-color:#E07B10;color:#111}" +
       ".pm .tools .on{background:#E07B10;color:#111}" +
-      ".pm .tools textarea{max-height:40vh;resize:none}.pm .switch{display:flex;flex:1}.pm .tools .switch .btn{flex:1;border-radius:0;font-size:13px}" +
-      ".pm .switch .btn:first-child{border-radius:10px 0 0 10px}.pm .switch .btn:last-child{border-radius:0 10px 10px 0}" +
+      ".pm .tools textarea{max-height:40vh;resize:none}" +
+      // the slide switch: a small track with a knob that sits left when on (orange) and right when off. The whole label is the tap area.
+      ".pm .tools .auto{display:flex;gap:6px;align-items:center;min-height:44px;font-size:13px;cursor:pointer;white-space:nowrap;touch-action:pan-y;user-select:none}" +
+      ".pm .tools .auto input{appearance:none;-webkit-appearance:none;width:36px;height:20px;flex:none;margin:0;padding:0;border:0;border-radius:10px;background:#55607f;position:relative;cursor:pointer}" +
+      ".pm .tools .auto input::after{content:'';position:absolute;top:2px;left:18px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}" +
+      ".pm .tools .auto input:checked{background:#E07B10}.pm .tools .auto input:checked::after{left:2px}" +
       ".pm .state{display:flex;gap:8px;align-items:center}.pm .dot{flex:none;width:14px;height:14px;border-radius:50%;display:none}" +
       ".pm .dot[data-state]{display:block;background:#E07B10}.pm .dot[data-state=listening]{background:#e5484d;animation:pm-pulse 1.2s infinite}" +
       ".pm .dot[data-state=hearing]{background:#3ecf5e}@keyframes pm-pulse{50%{opacity:.3}}" }));
@@ -47,7 +51,12 @@
     const input = el("textarea", { rows: 2, placeholder: "Type or speak a topic", enterKeyHint: "send" });
     // The same icons, in the same place beside the box, as in Ask AI (js/tour.js).
     const talk = button("☁️", "Talk: speak with the AI, hands free");
-    const autoBtn = button("Auto-send", "A pause of 5 seconds sends"), reviewBtn = button("Review", "Speak as long as you like, read, then tap Send");
+    // Auto send is one small slide switch: knob LEFT is on (a pause sends), knob RIGHT is off (read, then tap Send).
+    const autoBox = el("input", { type: "checkbox" });
+    autoBox.setAttribute("role", "switch");
+    const autoSwitch = el("label", { className: "auto", title: "Slide left: a pause of 5 seconds sends. Slide right: read, then tap Send." }, autoBox);
+    const autoName = el("span", {});
+    autoSwitch.append(autoName);
     const submitBtn = button("Send ➤", "Send (Enter)");
     submitBtn.classList.add("send");
     talk.classList.add("talk");
@@ -63,25 +72,36 @@
     const element = el("div", { className: "chat" }, log, progress,
       el("div", { className: "tools extras" }, sound, voice, files, folder, drop), attached, state,
       el("div", { className: "tools" }, input),
-      el("div", { className: "tools" }, talk, el("div", { className: "switch" }, autoBtn, reviewBtn), submitBtn), filePicker, folderPicker);
+      el("div", { className: "tools" }, talk, autoSwitch, submitBtn), filePicker, folderPicker);
     /** Makes the text box as tall as its text. */
     const grow = () => { input.style.height = "auto"; if (input.scrollHeight) input.style.height = input.scrollHeight + 4 + "px"; input.scrollTop = input.scrollHeight; };
 
-    // Auto-send or Review: what a finished message does. The last choice is remembered in this browser.
+    // Auto send on or off: what a finished message does. The last choice is remembered in this browser.
     let sending = "auto";
     try { sending = localStorage.getItem(SENDING) === "review" ? "review" : "auto"; } catch (_) {}
     /**
-     * Chooses what a finished spoken message does, and remembers it in this browser.
-     * @param {'auto'|'review'} wanted
+     * Shows the switch and its words, and remembers the choice.
+     * @param {boolean} on true when a pause sends by itself
      */
-    function choose(wanted) {
-      sending = wanted;
-      try { localStorage.setItem(SENDING, wanted); } catch (_) {}
-      for (const [b, v] of [[autoBtn, "auto"], [reviewBtn, "review"]]) { b.classList.toggle("on", v === wanted); b.setAttribute("aria-pressed", v === wanted); }
+    function setAuto(on) {
+      autoBox.checked = on;
+      autoName.textContent = on ? "Auto send on" : "Auto send off";
+      sending = on ? "auto" : "review";
+      try { localStorage.setItem(SENDING, sending); } catch (_) {}
     }
-    autoBtn.addEventListener("click", () => choose("auto"));
-    reviewBtn.addEventListener("click", () => choose("review"));
-    choose(sending);
+    setAuto(sending === "auto");
+    autoBox.addEventListener("change", () => setAuto(autoBox.checked)); // a tap
+    // A swipe: left turns auto send on, right turns it off. The click that follows a swipe must not flip it back.
+    let from = null, swiped = false;
+    autoSwitch.addEventListener("pointerdown", e => { from = e.clientX; swiped = false; try { autoSwitch.setPointerCapture(e.pointerId); } catch (_) {} });
+    autoSwitch.addEventListener("pointerup", e => {
+      const moved = from === null ? 0 : e.clientX - from;
+      from = null;
+      if (Math.abs(moved) < 12) return;
+      swiped = true;
+      setAuto(moved < 0);
+    });
+    autoSwitch.addEventListener("click", e => { if (swiped) { e.preventDefault(); swiped = false; } });
 
     function showAttached(skipped) {
       const names = window.Attach ? window.Attach.names() : [];
