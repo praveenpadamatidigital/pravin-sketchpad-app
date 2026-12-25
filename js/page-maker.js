@@ -74,7 +74,7 @@
       return String((await res.json()).text || "");
     }
   };
-  const chat = window.PageChat.create({ send: chatSend, whisper });
+  const chat = window.PageChat.create({ send: chatSend, whisper, fresh: newChat });
   const own = el("details", {}, el("summary", { textContent: "Or make from your own text, file or GitHub" }), ask, found,
     el("p", { textContent: "Or paste text:" }), text,
     el("p", { textContent: "Or choose a text file:" }), file,
@@ -304,6 +304,32 @@
   // copying, only when the owner taps "Create page".
   let rules = null;
   const history = [];
+  let summary = ""; // what earlier chats were about, sent along so the model can follow
+  const earlier = () => summary ? [{ role: "user", content: "Summary of our earlier chat, for context:\n" + summary }, { role: "assistant", content: "Noted." }] : [];
+
+  // New chat: the old one is put into a few lines first. If that fails, the old chat stays as it is.
+  async function newChat(show) {
+    if (busy) return;
+    if (!history.length) return show.note("There is nothing to sum up yet.");
+    const missing = takeKey();
+    if (missing) return show.note(missing);
+    lock(true);
+    say2 = show.progress;
+    status("Summing up this chat…");
+    try {
+      const talk = history.map(m => (m.role === "user" ? "Owner: " : "Model: ") + m.content.slice(0, 600)).join("\n").slice(-6000);
+      const extra = provider() === "groq" ? { max_tokens: 900, reasoning_effort: "low" } : service().extra;
+      const reply = await model([{ role: "system", content: "Sum up this chat in at most five short bullet points: the topic, what was decided, the pages drafted and what is still open. Only the bullets." },
+        { role: "user", content: (summary ? "Before this chat:\n" + summary + "\n\n" : "") + talk }], false, extra);
+      summary = reply.replace(/<think>[\s\S]*?<\/think>/g, "").trim().slice(0, 1500);
+      history.length = 0;
+      show.restart(summary);
+      try { const left = JSON.parse(localStorage.getItem(DRAFT)); if (left) offer(show, left); } catch (_) {} // an unsaved page is not lost
+    } catch (e) { show.note("The chat was not cleared. " + e.message); }
+    say2 = null;
+    show.progress("");
+    lock(false);
+  }
   async function chatSend(typed, show) {
     if (busy) return false;
     const missing = takeKey();
@@ -318,7 +344,7 @@
     show.you(typed);
     try {
       if (rules === null) rules = (await fetch("/api/guide").then(r => r.json()).catch(() => ({}))).content || "";
-      const messages = [{ role: "system", content: core.chatSystem(rules) }, ...history.slice(-4), { role: "user", content: "(Chosen folder: " + chosen + ")\n" + typed.slice(0, 13000) +
+      const messages = [{ role: "system", content: core.chatSystem(rules) }, ...earlier(), ...history.slice(-4), { role: "user", content: "(Chosen folder: " + chosen + ")\n" + typed.slice(0, 13000) +
         (attached ? "\n\nATTACHED (parts of the owner's files; use them as material):\n" + attached : "") }];
       const asked = messages.length;
       for (let attempt = 1; ; attempt++) {

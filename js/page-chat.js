@@ -19,10 +19,11 @@
   // send(text, show) does one turn. It resolves to false when nothing was sent, so the typed text is kept.
   // whisper (optional): { ready(), text(recording) } turns a recording into words, far better with technical names
   // than the browser's own recognition. Mic and Talk use it when ready; Talk notices the pause with js/voice-ear.js.
-  function create({ send, whisper }) {
+  // fresh(show) starts a new chat, keeping a summary of this one.
+  function create({ send, whisper, fresh }) {
     document.head.appendChild(el("style", { textContent:
       ".pm .log{flex:1 1 0;min-height:80px;overflow-y:auto;font-size:15px;line-height:1.45}.pm .log>div{white-space:pre-wrap;margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--bg-base);width:fit-content;max-width:92%}" +
-      ".pm .log>.you{margin-left:auto;background:#E07B10;color:#111}.pm .log a{display:block;padding:8px 0}" +
+      ".pm .log>.you{margin-left:auto;background:#E07B10;color:#111}.pm .log>.summary{max-width:100%;border:1px dashed #E07B10;font-size:14px}.pm .log a{display:block;padding:8px 0}" +
       ".pm .log .btn{display:block;margin-top:8px;min-height:44px}.pm .chat{display:flex;flex-direction:column;flex:1 0 auto;min-height:0}" +
       ".pm .tools{display:flex;gap:6px;align-items:center;margin-top:6px}.pm .tools .btn{min-height:44px;min-width:44px;padding:4px 8px;white-space:nowrap}" +
       ".pm .tools :is(select,textarea){flex:1;min-width:0;margin:0}.pm .tools .talk{font-size:22px;border-color:#E07B10}.pm .tools .send{margin-left:auto;min-width:80px;font-weight:700;background:#E07B10;border-color:#E07B10;color:#111}" +
@@ -39,6 +40,7 @@
     talk.classList.add("talk");
     const sound = button("🔊", "Read answers aloud"), voice = el("select", { title: "Voice that reads aloud" });
     const files = button("📎", "Attach notes or code"), folder = button("📁", "Attach a folder"), drop = button("✕", "Remove all attached files");
+    const newChat = button("✚", "New chat, keeping a short summary of this one");
     const attached = el("p", { className: "say" });
     const picker = whole => {
       const p = el("input", { type: "file", multiple: true, hidden: true, webkitdirectory: whole });
@@ -47,7 +49,7 @@
     };
     const filePicker = picker(false), folderPicker = picker(true);
     const element = el("div", { className: "chat" }, log, progress,
-      el("div", { className: "tools" }, sound, voice, files, folder, drop), attached, hint,
+      el("div", { className: "tools" }, newChat, sound, voice, files, folder, drop), attached, hint,
       el("div", { className: "tools" }, input, speak, talk, submitBtn), filePicker, folderPicker);
 
     function showAttached(skipped) {
@@ -289,7 +291,14 @@
         });
         add("draft", summary, make, after);
       },
-      progress: text => { progress.textContent = text; }
+      progress: text => { progress.textContent = text; },
+      // empties the chat and puts what the old one was about on top, not read aloud
+      restart: summary => {
+        const rich = window.RichText, card = el("div", { className: "summary rich" }, el("strong", { textContent: "Earlier chat, in short" }), ...(rich ? rich.render(summary) : [summary]));
+        log.replaceChildren(card);
+        log.scrollTop = 0;
+        waiting = [];
+      }
     };
 
     let busy = false;
@@ -306,6 +315,8 @@
       read(() => setTimeout(() => { if (mode === "talk" && !ear && !recognition) listen(); }, 300)); // let the speaker fall silent
     }
     submitBtn.addEventListener("click", submit);
+    newChat.addEventListener("click", () => { if (!busy) { stopVoice(); fresh(show); } });
+    newChat.hidden = !fresh;
     input.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy) submit(); } });
 
     showAttached(0);
