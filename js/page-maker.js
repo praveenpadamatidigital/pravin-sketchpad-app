@@ -30,9 +30,10 @@
     ".pm.side:not(.full){padding-left:20px}" +
     // full screen: only the conversation, in a column that is easy to read
     ".tour-bar.pm.full{top:0;right:0;bottom:0;left:0;width:auto;max-width:none;height:auto;max-height:none;margin:0;border-radius:0;border-width:0;z-index:2000;padding-inline:max(10px,calc((100% - 900px) / 2))}" +
-    ".pm.full>p,.pm.full>details{display:none}.pm.full .log{font-size:17px}.pm.full .log>.model{max-width:100%}" +
+    ".pm.full>p,.pm.full>details,.pm.full>.autonew{display:none}.pm.full .log{font-size:17px}.pm.full .log>.model{max-width:100%}" +
     ".pm :is(textarea,input,select){display:block;width:100%;box-sizing:border-box;margin:4px 0;padding:8px;font:inherit;font-size:16px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-base);color:var(--text-primary)}" +
     ".pm .pick{display:flex;gap:6px}.pm .pick select{flex:1;min-width:0}" +
+    ".pm .autonew{display:flex;align-items:center;gap:6px;min-height:40px;font-size:13px}.pm .autonew input{display:inline-block;width:auto;margin:0;padding:4px 6px}.pm .autonew input[type=checkbox]{width:22px;height:22px}.pm .autonew input[type=number]{width:84px}" +
     ".pm summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:14px}" +
     ".pm .row{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}.pm .btn{min-height:44px}.pm .say{white-space:pre-line;font-size:13px;opacity:1}" +
     ".tour-bar.pm>.chat{flex:1 1 0;min-height:250px}.pm [hidden]{display:none !important}.pm.mini{height:auto}.pm.mini>:not(.tour-head){display:none}" +
@@ -58,6 +59,15 @@
   full.setAttribute("aria-label", full.title);
   // the left edge of the side window, dragged to make it wider or narrower
   const grip = el("div", { className: "grip", title: "Drag to widen" });
+  // When a chat reaches this many words, the next message starts a new one by itself (a switch and a number).
+  const AUTO = "sketchpad_page_autonew_v1", WORDS = "sketchpad_page_words_v1", DEFAULT_WORDS = 3000;
+  let chatLength = 0; // words said by both sides since the last new chat
+  const autoBox = el("input", { type: "checkbox", checked: true });
+  const limitBox = el("input", { type: "number", min: 100, step: 500, value: DEFAULT_WORDS, inputMode: "numeric" });
+  limitBox.setAttribute("aria-label", "Words before a new chat starts");
+  const autoNew = el("label", { className: "autonew" }, autoBox, "Auto new chat after", limitBox, "words");
+  try { autoBox.checked = localStorage.getItem(AUTO) !== "off"; limitBox.value = +localStorage.getItem(WORDS) || DEFAULT_WORDS; } catch (_) {}
+  autoNew.addEventListener("change", () => { try { localStorage.setItem(AUTO, autoBox.checked ? "on" : "off"); localStorage.setItem(WORDS, +limitBox.value || DEFAULT_WORDS); } catch (_) {} });
   // Speech to text by Whisper on Groq, with the Groq key already kept here. The names help it spell them right.
   const whisper = {
     ready: () => window.AskAi.hasKey("groq"),
@@ -81,7 +91,7 @@
     say, el("div", { className: "row" }, go));
   const box = el("div", { className: "tour-bar chatting pm", hidden: true },
     el("div", { className: "tour-head" }, el("span", { textContent: "🪄 Make page" }), full, size, close),
-    el("div", { className: "pick" }, folder, pick), key, about, chat.element, own, grip);
+    el("div", { className: "pick" }, folder, pick), autoNew, key, about, chat.element, own, grip);
   (document.querySelector(".app") || document.body).appendChild(box);
 
   // A column beside the board on a wide screen; a tall window at the bottom on a phone held upright.
@@ -307,6 +317,9 @@
   let summary = ""; // what earlier chats were about, sent along so the model can follow
   const earlier = () => summary ? [{ role: "user", content: "Summary of our earlier chat, for context:\n" + summary }, { role: "assistant", content: "Noted." }] : [];
 
+  const words = text => String(text).split(/\s+/).filter(Boolean).length;
+  const tooLong = () => autoBox.checked && chatLength >= (+limitBox.value || DEFAULT_WORDS) && history.length > 0;
+
   // New chat: the old one is put into a few lines first. If that fails, the old chat stays as it is.
   async function newChat(show) {
     if (busy) return;
@@ -315,6 +328,12 @@
     if (missing) return show.note(missing);
     lock(true);
     say2 = show.progress;
+    await roll(show);
+    say2 = null;
+    show.progress("");
+    lock(false);
+  }
+  async function roll(show) {
     status("Summing up this chat…");
     try {
       const talk = history.map(m => (m.role === "user" ? "Owner: " : "Model: ") + m.content.slice(0, 600)).join("\n").slice(-6000);
@@ -323,12 +342,10 @@
         { role: "user", content: (summary ? "Before this chat:\n" + summary + "\n\n" : "") + talk }], false, extra);
       summary = reply.replace(/<think>[\s\S]*?<\/think>/g, "").trim().slice(0, 1500);
       history.length = 0;
+      chatLength = 0;
       show.restart(summary);
       try { const left = JSON.parse(localStorage.getItem(DRAFT)); if (left) offer(show, left); } catch (_) {} // an unsaved page is not lost
     } catch (e) { show.note("The chat was not cleared. " + e.message); }
-    say2 = null;
-    show.progress("");
-    lock(false);
   }
   async function chatSend(typed, show) {
     if (busy) return false;
@@ -341,6 +358,7 @@
     const extra = provider() === "groq" ? { max_tokens: attached ? 3800 : 4500, reasoning_effort: "low" } : service().extra;
     lock(true);
     say2 = show.progress;
+    if (tooLong()) await roll(show); // before the message, so that the last answer could be read in peace
     show.you(typed);
     try {
       if (rules === null) rules = (await fetch("/api/guide").then(r => r.json()).catch(() => ({}))).content || "";
@@ -351,13 +369,14 @@
         status(attempt === 1 ? "Writing…" : "The page was not complete. Asking the model to fix it…");
         const reply = await model(messages, false, extra);
         const got = core.extract(reply, finish);
-        if (got.kind === "chat") { show.model(got.text); history.push({ role: "user", content: typed.slice(0, 2000) }, { role: "assistant", content: got.text.slice(0, 2000) }); break; }
+        if (got.kind === "chat") { show.model(got.text); history.push({ role: "user", content: typed.slice(0, 2000) }, { role: "assistant", content: got.text.slice(0, 2000) }); chatLength += words(typed) + words(got.text); break; }
         if (!got.problems.length) {
           const by = answeredBy;
           show.model(got.said);
           const waiting = { draft: got.draft, md: core.chatNote(got.draft, got.notes, by), from: "chat: " + typed.slice(0, 80), by, folder: folder.value };
           try { localStorage.setItem(DRAFT, JSON.stringify(waiting)); } catch (_) {}
           offer(show, waiting);
+          chatLength += words(typed) + words(got.notes);
           history.push({ role: "user", content: typed.slice(0, 2000) }, { role: "assistant",
             content: "I drafted the page \"" + got.draft.title + "\" with these boxes: " + got.draft.boxes.map(b => b.name).join(", ") + "." });
           break;

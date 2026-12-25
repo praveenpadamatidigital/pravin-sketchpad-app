@@ -23,7 +23,7 @@
   function create({ send, whisper, fresh }) {
     document.head.appendChild(el("style", { textContent:
       ".pm .log{flex:1 1 0;min-height:80px;overflow-y:auto;font-size:15px;line-height:1.45}.pm .log>div{white-space:pre-wrap;margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--bg-base);width:fit-content;max-width:92%}" +
-      ".pm .log>.you{margin-left:auto;background:#E07B10;color:#111}.pm .log>.summary{max-width:100%;border:1px dashed #E07B10;font-size:14px}.pm .log a{display:block;padding:8px 0}" +
+      ".pm .log>.you{margin-left:auto;background:#E07B10;color:#111}.pm .log>.summary{max-width:100%;border:1px dashed #E07B10;font-size:14px}.pm .log>.old{max-width:100%;width:100%;box-sizing:border-box}.pm .log>.old>summary{min-height:36px}.pm .old>div{white-space:pre-wrap;margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--bg-base)}.pm .old>div.rich{white-space:normal}.pm .old .you{background:#E07B10;color:#111}.pm .log a{display:block;padding:8px 0}" +
       ".pm .log .btn{display:block;margin-top:8px;min-height:44px}.pm .chat{display:flex;flex-direction:column;flex:1 0 auto;min-height:0}" +
       ".pm .tools{display:flex;gap:6px;align-items:center;margin-top:6px}.pm .tools .btn{min-height:44px;min-width:44px;padding:4px 8px;white-space:nowrap}" +
       ".pm .tools :is(select,textarea){flex:1;min-width:0;margin:0}.pm .tools .talk{font-size:22px;border-color:#E07B10}.pm .tools .send{margin-left:auto;min-width:80px;font-weight:700;background:#E07B10;border-color:#E07B10;color:#111}" +
@@ -292,10 +292,11 @@
         add("draft", summary, make, after);
       },
       progress: text => { progress.textContent = text; },
-      // empties the chat and puts what the old one was about on top, not read aloud
+      // starts over with what the old chat was about on top, not read aloud; the old chat stays, folded away
       restart: summary => {
         const rich = window.RichText, card = el("div", { className: "summary rich" }, el("strong", { textContent: "Earlier chat, in short" }), ...(rich ? rich.render(summary) : [summary]));
-        log.replaceChildren(card);
+        const old = el("details", { className: "old" }, el("summary", { textContent: "Earlier chat (tap to open)" }), ...log.childNodes);
+        log.replaceChildren(old, card);
         log.scrollTop = 0;
         waiting = [];
       }
