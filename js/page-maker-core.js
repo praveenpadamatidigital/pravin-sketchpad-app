@@ -209,11 +209,16 @@ without markdown, as it may be read aloud.
 Without material, write from your own knowledge and say only what you are sure of; this replaces the rules about using
 only given facts. No links. Every arrow has a label that says what is passed.
 Messages are often voice typed, so a technical name may be misheard (for example "long graph" for LangGraph). Use the
-chosen folder and the other words to work out the real name, and say in your one sentence which name you used.`;
+chosen folder and the other words to work out the real name, and say in your one sentence which name you used.
+If the topic still makes no sense as a technical subject (for example "long drive flow with adjust"), do not draw a page:
+ask which topic was meant, suggesting the likeliest one.`;
+
+// Names the owner often says, to help speech to text and the model.
+const NAMES_HEARD = "Technical study topics: LangGraph, LangChain, nodes, edges, state, RAG, agentic AI, FastAPI, embeddings, vector database, chunking, Azure, AWS, React.";
 
 function chatSystem(rules) {
   const shape = FORMAT.slice(FORMAT.indexOf("{"), FORMAT.indexOf("Rules:")) + FORMAT.slice(FORMAT.indexOf("Rules:"), FORMAT.indexOf("Drop greetings"));
-  return CHAT + "\n\nThe JSON:\n" + shape + "\nThe owner's rules:\n" + String(rules || "").slice(0, MAX_RULES);
+  return CHAT + "\n" + NAMES_HEARD + "\n\nThe JSON:\n" + shape + "\nThe owner's rules:\n" + String(rules || "").slice(0, MAX_RULES);
 }
 
 // What a finished reply holds: plain talk, or a note and a page draft, with every reason it cannot be used yet.
@@ -242,7 +247,7 @@ function chatNote(d, notes, model) {
     "_Written by " + model + " in a chat. Not checked and no verified sources: check it before you rely on it._", "", body, ""].join("\n");
 }
 
-const PageMakerCore = { pickSource, messages, split, parse, repair, check, board, note, chatSystem, extract, chatNote };
+const PageMakerCore = { pickSource, messages, split, parse, repair, check, board, note, chatSystem, extract, chatNote, NAMES_HEARD };
 if (typeof module !== "undefined") module.exports = PageMakerCore;
 else window.PageMakerCore = PageMakerCore;
 })();

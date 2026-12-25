@@ -24,12 +24,12 @@
   // The window looks and sits like the Ask AI window: it uses the same CSS classes (js/tour.js).
   const style = el("style", { textContent:
     ".tour-bar.pm{display:flex;flex-direction:column;height:88vh;max-height:88dvh;z-index:1201}.tour-bar.pm.side{height:auto;max-height:none}" +
-    ".tour-bar.pm[hidden]{display:none}.pm p{margin:4px 0;font-size:12px;opacity:.8}.pm p:empty{display:none}.pm a{color:var(--accent)}.pm>*{flex-shrink:0}.pm>.chat{flex:1 0 auto}" +
+    ".tour-bar.pm[hidden]{display:none}.pm p{margin:4px 0;font-size:12px;opacity:.8}.pm p:empty{display:none}.pm a{color:var(--accent)}.pm>*{flex-shrink:0}" +
     ".pm :is(textarea,input,select){display:block;width:100%;box-sizing:border-box;margin:4px 0;padding:8px;font:inherit;font-size:16px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-base);color:var(--text-primary)}" +
     ".pm .pick{display:flex;gap:6px}.pm .pick select{flex:1;min-width:0}" +
     ".pm summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:14px}" +
     ".pm .row{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}.pm .btn{min-height:44px}.pm .say{white-space:pre-line;font-size:13px;opacity:1}" +
-    ".pm [hidden]{display:none !important}.pm.mini{height:auto}.pm.mini>:not(.tour-head){display:none}" +
+    ".tour-bar.pm>.chat{flex:1 1 0;min-height:250px}.pm [hidden]{display:none !important}.pm.mini{height:auto}.pm.mini>:not(.tour-head){display:none}" +
     "body.pm-on :is(#voicePageBtn,#voiceStatus,#qtFab){display:none !important}" });
   document.head.appendChild(style);
 
@@ -48,7 +48,23 @@
   const go = el("button", { type: "button", className: "btn", textContent: "Make page" });
   const close = el("button", { type: "button", className: "btn", textContent: "✕ Close" });
   const size = el("button", { type: "button", className: "btn", textContent: "▁", title: "Minimise, to see the drawing" });
-  const chat = window.PageChat.create({ send: chatSend });
+  // Speech to text by Whisper on Groq, with the Groq key already kept here. The names help it spell them right.
+  const whisper = {
+    ready: () => window.AskAi.hasKey("groq"),
+    async text(recording) {
+      const form = new FormData();
+      form.append("file", recording, "speech." + (/mp4/.test(recording.type) ? "mp4" : /ogg/.test(recording.type) ? "ogg" : "webm"));
+      form.append("model", "whisper-large-v3-turbo");
+      form.append("language", "en");
+      form.append("prompt", window.PageMakerCore.NAMES_HEARD + " Folder: " + (folder.value || "") + ".");
+      const res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions",
+        { method: "POST", headers: { Authorization: "Bearer " + localStorage.getItem(KEY + "groq") }, body: form })
+        .catch(() => { throw new Error("I could not reach Groq to hear that. Check the internet connection."); });
+      if (!res.ok) throw new Error(res.status === 401 ? "Groq did not accept the key." : res.status === 429 ? "The free voice limit is reached for now." : "Groq could not turn that into text (" + res.status + ").");
+      return String((await res.json()).text || "");
+    }
+  };
+  const chat = window.PageChat.create({ send: chatSend, whisper });
   const own = el("details", {}, el("summary", { textContent: "Or make from your own text, file or GitHub" }), ask, found,
     el("p", { textContent: "Or paste text:" }), text,
     el("p", { textContent: "Or choose a text file:" }), file,
@@ -219,7 +235,11 @@
   const lock = on => { busy = go.disabled = pick.disabled = on; chat.lock(on); };
   function takeKey() {
     if (key.value.trim()) { window.AskAi.setKey(provider(), key.value); key.value = ""; key.hidden = true; }
-    if (!window.AskAi.hasKey(provider())) { key.hidden = false; return "Paste your " + service().name + " key in the box above first."; }
+    if (!window.AskAi.hasKey(provider())) {
+      key.hidden = false;
+      key.scrollIntoView({ block: "nearest" });
+      return "Paste your " + service().name + " key in the key box first" + (provider() === "openrouter" && window.AskAi.hasKey("groq") ? ", or choose Groq in the model list." : ".");
+    }
     if (!folder.value) return "The folder list has not loaded. Check the GitHub connection.";
     return "";
   }

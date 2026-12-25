@@ -25,6 +25,7 @@ assert.ok(C.extract(reply, "stop").problems.length, "JSON without markers has no
 const md = C.chatNote(got.draft, got.notes, "m");
 assert.ok(md.includes("See docs.") && !md.includes("x.test") && md.includes("https://api.test") && md.includes("no verified sources"));
 assert.ok(C.chatSystem("").includes("misheard"));
+assert.ok(C.chatSystem("").includes("LangGraph, LangChain") && C.NAMES_HEARD.length < 600);
 assert.ok(C.chatSystem("RULES").includes("===PAGE===") && C.chatSystem("x".repeat(20000)).length < 9000);
 const files = ["architect-elevator-book/002-the-architect-elevator.txt", "architect-elevator-book/043-x.txt", "udemy-react/043-state.txt", "udemy-react/002-intro.txt"];
 assert.deepStrictEqual(C.pickSource(files, "take this file, architect elevator chapter 2"), [files[0]]);

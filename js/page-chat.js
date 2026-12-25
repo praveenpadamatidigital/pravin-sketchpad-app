@@ -1,7 +1,7 @@
 /*
  * page-chat.js
  * One job: the chat inside the "Make page" window, with the abilities of Ask AI: the conversation, "Create page",
- * voice (Speak to fill the box, Talk for hands free), answers read aloud (js/voices.js) and attached files
+ * voice (Speak to fill the box, through Whisper when it can; Talk for hands free), answers read aloud (js/voices.js) and attached files
  * (js/attach.js, shared with Ask AI). It only shows and listens. js/page-maker.js talks to the model.
  */
 (function () {
@@ -17,9 +17,11 @@
   const ALOUD = "sketchpad_page_aloud_v1";
 
   // send(text, show) does one turn. It resolves to false when nothing was sent, so the typed text is kept.
-  function create({ send }) {
+  // whisper (optional): { ready(), text(recording) } turns a recording into words, far better with technical names
+  // than the browser's own recognition. The mic button uses it when ready; Talk always uses the browser.
+  function create({ send, whisper }) {
     document.head.appendChild(el("style", { textContent:
-      ".pm .log{flex:1;min-height:140px;overflow-y:auto;font-size:15px;line-height:1.45}.pm .log>div{white-space:pre-wrap;margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--bg-base);width:fit-content;max-width:92%}" +
+      ".pm .log{flex:1 1 0;min-height:80px;overflow-y:auto;font-size:15px;line-height:1.45}.pm .log>div{white-space:pre-wrap;margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--bg-base);width:fit-content;max-width:92%}" +
       ".pm .log>.you{margin-left:auto;background:#E07B10;color:#111}.pm .log a{display:block;padding:8px 0}" +
       ".pm .log .btn{display:block;margin-top:8px;min-height:44px}.pm .chat{display:flex;flex-direction:column;flex:1 0 auto;min-height:0}" +
       ".pm .tools{display:flex;gap:6px;align-items:center;margin-top:6px}.pm .tools .btn{min-height:44px;min-width:44px;padding:4px 8px;white-space:nowrap}" +
@@ -99,7 +101,47 @@
       talk.classList.toggle("on", mode === "talk");
     }
     function release() { const r = recognition; recognition = null; if (r) try { r.abort(); } catch (_) {} }
-    function stopVoice(message) { mode = ""; speaking = false; release(); hush(); showMode(); hint.textContent = message || ""; }
+    // ---------- Speak with Whisper: record until the button is tapped again, then turn it into text ----------
+    let recorder = null, limit = null;
+    const canRecord = () => !!(whisper && whisper.ready() && window.MediaRecorder && navigator.mediaDevices);
+    function dropRecording() {
+      const r = recorder;
+      recorder = null;
+      clearTimeout(limit);
+      if (r) { r.keep = false; try { r.stop(); } catch (_) {} r.stream.getTracks().forEach(t => t.stop()); }
+    }
+    function finishRecording() {
+      clearTimeout(limit);
+      if (recorder && recorder.state === "recording") recorder.stop();
+    }
+    async function record() {
+      stopVoice();
+      mode = "speak";
+      showMode();
+      hint.textContent = "Recording… tap ⏹ when you finish.";
+      let stream;
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+      catch (_) { return stopVoice("The microphone is blocked. Allow it in the browser's site settings."); }
+      if (mode !== "speak" || recorder) return stream.getTracks().forEach(t => t.stop()); // stopped while the phone was asking
+      const parts = [], r = recorder = new window.MediaRecorder(stream);
+      r.keep = true;
+      r.ondataavailable = e => parts.push(e.data);
+      r.onstop = async () => {
+        stream.getTracks().forEach(t => t.stop());
+        if (!r.keep || recorder !== r) return;
+        hint.textContent = "Turning speech into text…";
+        try {
+          const words = fixNames((await whisper.text(new Blob(parts, { type: r.mimeType }))).trim());
+          if (recorder !== r) return;
+          if (words) input.value = (input.value.trim() ? input.value.trim() + " " : "") + words;
+          stopVoice(words ? "Check the words, then tap Send." : "I heard nothing. Try again.");
+        } catch (e) { if (recorder === r) stopVoice(e.message); }
+      };
+      r.start();
+      limit = setTimeout(finishRecording, 120000);
+    }
+
+    function stopVoice(message) { mode = ""; speaking = false; dropRecording(); release(); hush(); showMode(); hint.textContent = message || ""; }
     function listen() {
       speaking = false;
       showMode();
@@ -145,7 +187,11 @@
       hint.textContent = wanted === "talk" ? "Listening. Just speak." : "Listening…";
       listen();
     }
-    speak.addEventListener("click", () => start("speak"));
+    speak.addEventListener("click", () => {
+      if (mode === "speak" && recorder) return finishRecording();
+      if (mode !== "speak" && !busy && canRecord()) return record();
+      start("speak");
+    });
     talk.addEventListener("click", () => {
       if (mode === "talk" && speaking) { hush(); hint.textContent = "Listening. Just speak."; listen(); } // ✋ interrupts the reading
       else start("talk");
@@ -153,6 +199,8 @@
 
     // ---------- The conversation ----------
     function add(kind, text, ...kids) {
+      const last = log.lastElementChild; // the same notice is not stacked up on every tap
+      if (kind === "note" && last && last.className === "note" && last.textContent === text) return;
       const bubble = el("div", { className: kind }, text, ...kids);
       log.append(bubble);
       log.scrollTop = log.scrollHeight;
