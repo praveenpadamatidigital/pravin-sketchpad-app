@@ -362,7 +362,7 @@
       const seconds = Number(res.headers.get("retry-after")) || 65;
       if (seconds <= 120) { status("Free limit for this minute. Waiting " + seconds + " seconds…"); await wait(seconds); return model(messages, true, extra); }
     }
-    if (res.status === 401) { window.AskAi.setKey(id, ""); showKey(true); chat.openMenu(); throw new Error(to.name + " did not accept the key. Paste it again."); }
+    if (res.status === 401) { window.AskAi.setKey(id, ""); showKey(true); throw new Error(to.name + " did not accept the key. Paste it again."); }
     const reply = await res.json().catch(() => ({}));
     const content = reply.choices && reply.choices[0] && reply.choices[0].message && reply.choices[0].message.content;
     if (res.ok && content) { answeredBy = reply.model || to.model; finish = reply.choices[0].finish_reason || ""; return content; }
@@ -398,17 +398,38 @@
   }
 
   const lock = on => { busy = go.disabled = pick.disabled = on; chat.lock(on); };
+  /**
+   * Says in the chat why nothing was sent. When the key is what is missing, the buttons to fix it are right there.
+   * @param {object} show the chat window's ways of showing things
+   * @param {string} why the message
+   */
+  function explain(show, why) {
+    if (window.AskAi.hasKey(provider())) return void show.note(why);
+    const ways = [el("button", { type: "button", className: "btn", textContent: "Add the " + service().name + " key" })];
+    ways[0].addEventListener("click", () => { chat.openMenu(); showKey(true); key.scrollIntoView({ block: "nearest" }); });
+    if (provider() === "openrouter" && window.AskAi.hasKey("groq")) {
+      const useGroq = el("button", { type: "button", className: "btn", textContent: "Use Groq instead" });
+      useGroq.addEventListener("click", () => {
+        pick.value = "groq";
+        pick.dispatchEvent(new Event("change"));
+        show.note("Groq is chosen. Send your message now.");
+      });
+      ways.push(useGroq);
+    }
+    show.note(why, ...ways);
+  }
   function takeKey() {
     if (key.value.trim()) { window.AskAi.setKey(provider(), key.value); key.value = ""; showKey(); }
     if (!window.AskAi.hasKey(provider())) {
       showKey();
-      chat.openMenu();
-      key.scrollIntoView({ block: "nearest" });
       return "Paste your " + service().name + " key in the key box first" + (provider() === "openrouter" && window.AskAi.hasKey("groq") ? ", or choose Groq in the model list." : ".");
     }
     if (!folder.value) return "The folder list has not loaded. Check the GitHub connection.";
     return "";
   }
+
+  /** Drops the drafted page kept for a reload, so a saved or cleared chat does not come back. */
+  const forgetDraft = () => { try { localStorage.removeItem(DRAFT); } catch (_) {} };
 
   /**
    * Writes a chat into the chosen folder's chat-logs in the private GitHub data.
@@ -421,6 +442,7 @@
       body: JSON.stringify({ folder: folder.value, name, path, content }) });
     const saved = await res.json().catch(() => ({}));
     if (!saved.ok) throw new Error(saved.error || "GitHub answered " + res.status + ".");
+    forgetDraft();
     return saved;
   }
 
@@ -451,7 +473,13 @@
    */
   async function newChat(show) {
     if (busy) return;
-    if (!history.length) return show.note("There is nothing to clear yet.");
+    forgetDraft();
+    if (!history.length) {
+      chatLength = 0;
+      showUsed();
+      show.restart("");
+      return show.note("New chat started.");
+    }
     lock(true);
     say2 = show.progress;
     let failed = takeKey();
@@ -469,8 +497,7 @@
     chatLength = 0;
     showUsed();
     show.restart(failed ? "" : summary);
-    if (failed) show.note("New chat started without a summary. " + failed);
-    try { const left = JSON.parse(localStorage.getItem(DRAFT)); if (left) offer(show, left); } catch (_) {} // an unsaved page is not lost
+    show.note(failed ? "New chat started without a summary. " + failed : "New chat started.");
     say2 = null;
     show.progress("");
     lock(false);
@@ -478,7 +505,7 @@
   async function chatSend(typed, show) {
     if (busy) return false;
     const missing = takeKey();
-    if (missing) { show.note(missing); return false; }
+    if (missing) { explain(show, missing); return false; }
     const core = window.PageMakerCore;
     const chosen = folder.selectedOptions[0].textContent.replace("Folder: ", "");
     // Groq's free tier counts the reply room against its limit; chat replies are not forced to be JSON.
@@ -512,7 +539,7 @@
         messages.splice(asked, 2, { role: "assistant", content: reply.slice(0, 3000) },
           { role: "user", content: "Fix these and send both blocks again, complete:\n- " + got.problems.join("\n- ") });
       }
-    } catch (e) { show.note(e.message); }
+    } catch (e) { explain(show, e.message); }
     say2 = null;
     show.progress("");
     lock(false);

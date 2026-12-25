@@ -135,6 +135,7 @@
     // the screen changed (turned, keyboard opened): a dragged height may no longer fit
     window.addEventListener("resize", () => { if (sized) { sized = 0; grow(); } });
     let on = false, phrase = null, speaking = false; // hands free state, used by the switch and the listening below
+    let sendNow = false; // Send was tapped while listening: the words go as soon as they are ready
     // Auto send on or off: what a finished message does. The last choice is remembered in this browser.
     let sending = "auto";
     try { sending = localStorage.getItem(SENDING) === "review" ? "review" : "auto"; } catch (_) {}
@@ -238,7 +239,7 @@
      * @param {string} [message]
      */
     function stopVoice(message) {
-      on = speaking = false;
+      on = speaking = sendNow = false;
       if (phrase) phrase.cancel();
       phrase = null;
       hush();
@@ -248,12 +249,14 @@
     /** Takes one spoken message (js/voice-talk.js), then sends it, waits for Send, listens again or stops. */
     function listen() {
       if (phrase) phrase.cancel();
-      speaking = false;
+      speaking = sendNow = false;
       const auto = sending === "auto";
       const mine = phrase = window.VoiceTalk.phrase({ box: input, whisper, auto, fix: fixNames, say: (words, kind) => { if (!phrase || phrase === mine) say(words, kind); },
         done: heard => {
           if (phrase !== mine) return;
           phrase = null;
+          const tapped = sendNow;
+          sendNow = false;
           showMode();
           if (!auto || heard.stopped) on = false;
           if (!heard.words) {
@@ -264,7 +267,7 @@
             return;
           }
           if (heard.problem) { on = false; return say(heard.problem + " The words shown are from the phone: check them, then tap Send."); }
-          if (!on || heard.held) return say(CHECK);
+          if (!tapped && (!on || heard.held)) return say(CHECK); // a tap on Send is the go-ahead
           submit();
         } });
       showMode();
@@ -324,7 +327,7 @@
     const show = {
       you: text => { input.value = ""; grow(); editable(add("you", text), text); },
       model: text => { if (text) add("model", text); },
-      note: text => add("note", text),
+      note: (text, ...kids) => add("note", text, ...kids),
       // A complete, checked page that waits for a tap. create() saves it and resolves to the new page.
       draft: (summary, create) => {
         const make = button("Create page");
@@ -424,18 +427,20 @@
     /**
      * New chat: what is not yet saved goes to this chat's file first, then a new file starts. If the save fails,
      * nothing is cleared unless the owner says so.
+     * @param {boolean} [clearBox] also empty the text box (the menu's New chat); the word-limit card keeps the words
      * @returns {Promise<void>}
      */
-    async function startNew() {
+    async function startNew(clearBox) {
       if (busy) return;
       stopVoice();
       if (!await write()) {
         const anyway = el("button", { type: "button", className: "btn", textContent: "Start new chat without saving" });
-        anyway.addEventListener("click", () => { file = null; fresh(show); });
+        anyway.addEventListener("click", () => { file = null; if (clearBox) { input.value = ""; grow(); } fresh(show); });
         add("note", "The old chat is still here.", anyway);
         return;
       }
       file = null;
+      if (clearBox) { input.value = ""; grow(); }
       fresh(show);
     }
     /**
@@ -450,7 +455,7 @@
         const clear = el("button", { type: "button", className: "btn", textContent: "✚ New chat" });
         // the two ways out of a full chat: keep it, or start over
         save.addEventListener("click", saveChat);
-        clear.addEventListener("click", startNew);
+        clear.addEventListener("click", () => startNew(false)); // the unsent words stay for the new chat
         card = add("note limit", why, save, clear);
       }
       log.scrollTop = log.scrollHeight;
@@ -458,7 +463,7 @@
     }
     // the same two actions, always there above the text box
     keep.addEventListener("click", saveChat);
-    newChat.addEventListener("click", startNew);
+    newChat.addEventListener("click", () => startNew(true));
 
     let busy = false;
     /**
@@ -466,7 +471,8 @@
      * @returns {Promise<void>}
      */
     async function submit() {
-      if (phrase) { if (!phrase.over()) { phrase.hold(); showMode(); } return; } // still speaking: finish first, then Send
+      // still listening, or the words are still being written: stop, and send them when they are ready
+      if (phrase) { sendNow = true; if (!phrase.over()) { phrase.hold(); showMode(); } return; }
       const typed = input.value.trim();
       if (!typed || busy) return;
       showMenu(false);
