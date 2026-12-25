@@ -88,6 +88,7 @@
     if (keep) folder.value = keep;
   });
   close.addEventListener("click", () => box.close());
+  box.addEventListener("close", () => chat.stopSpeaking()); // the microphone is never left on behind a closed window
 
   const label = path => path.replace(/\.(txt|md)$/i, "").replace("/", " · ");
   const listSources = paths => found.replaceChildren(new Option(paths.length ? "Choose a chapter or lesson" : "Nothing saved in GitHub yet", ""), ...paths.map(p => new Option(label(p), p)));

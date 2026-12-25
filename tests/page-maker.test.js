@@ -32,6 +32,8 @@ assert.deepStrictEqual(C.pickSource(files, "react lesson 43"), [files[2]]);
 assert.deepStrictEqual(C.pickSource(files, "chapter 43"), [files[1], files[2]]);
 assert.deepStrictEqual(C.pickSource(files, "react 99"), []);
 assert.deepStrictEqual(C.pickSource(files, "hello"), []);
+const P = require("../js/page-chat.js");
+assert.strictEqual(P.fixNames("draw long graph and Lang chain"), "draw LangGraph and LangChain");
 const F = require("../js/free-models.js");
 assert.deepStrictEqual(F.pick([{ id: "b/two:free", name: "B Two (free)" }, { id: "a/paid", name: "Paid" },
   { id: "c/pic:free", name: "Pic", architecture: { output_modalities: ["image"] } }, { id: "a/one:free", name: "A One (free)" }]),
