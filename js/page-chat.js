@@ -26,6 +26,7 @@
       ".pm .log{flex:1 1 0;min-height:80px;overflow-y:auto;font-size:15px;line-height:1.45}.pm .log>div{white-space:pre-wrap;margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--bg-base);width:fit-content;max-width:92%}" +
       ".pm .log>.you{margin-left:auto;background:#E07B10;color:#111;cursor:pointer}.pm .log a{display:block;padding:8px 0}" +
       ".pm .log>.summary{max-width:100%;border:1px dashed #E07B10;font-size:14px}.pm .log>.saved{font-size:13px}.pm .log>.saved a{display:inline;padding:0}.pm .log>.naming input{margin:6px 0 0}" +
+      ".pm .log .page-name{display:block;margin-top:8px;font-size:13px}.pm .log .page-name input{margin:4px 0 0}" +
       ".pm .log .btn{display:block;margin-top:8px;min-height:44px}.pm .chat{display:flex;flex-direction:column;flex:1 0 auto;min-height:0}" +
       // the input: a rounded box that holds only the words; "+" below it on the left, the cloud and Send on the right
       ".pm .composer{position:relative;margin-top:4px}.pm .field{padding:2px 6px;border:1px solid var(--border-strong);border-radius:18px;background:var(--bg-base)}" +
@@ -329,7 +330,8 @@
       model: text => { if (text) add("model", text); },
       note: (text, ...kids) => add("note", text, ...kids),
       // A complete, checked page (or set of changes) that waits for a tap. run() saves it and resolves to the page.
-      // words: the button and what is said around it. A newer draft takes over from an older one still waiting.
+      // words: the button and what is said around it; words.name is the page name, which the owner can change before
+      // the tap (run gets what is in the box). A newer draft takes over from an older one still waiting.
       draft: (summary, run, words = { button: "Create page", doing: "Creating the page…", done: "✅ Page created." }) => {
         for (const old of log.querySelectorAll(":scope > .draft")) {
           const b = old.querySelector("button");
@@ -337,17 +339,20 @@
         }
         const make = button(words.button);
         const after = el("div", {});
+        const name = el("input", { type: "text", value: words.name || "", maxLength: 60, autocomplete: "off" });
+        const named = el("label", { className: "page-name" }, "Page name", name);
         make.addEventListener("click", async () => {
           make.disabled = true;
           after.textContent = words.doing;
           try {
-            const page = await run();
+            const page = await run(name.value.trim() || words.name);
             make.remove();
+            named.remove();
             after.replaceChildren(words.done, el("a", { href: "?page=" + encodeURIComponent(page.id), textContent: "Open “" + page.name + "”" }));
           } catch (e) { make.disabled = false; after.textContent = e.message + ". Your draft is kept: tap " + words.button + " again."; }
           log.scrollTop = after.offsetTop + after.offsetHeight - log.offsetTop - log.clientHeight + 16; // the result must be seen
         });
-        add("draft", summary, make, after);
+        add("draft", summary, named, make, after);
       },
       progress: text => { progress.textContent = text; },
       // starts over with what the old chat was about on top, not read aloud; only links to saved chats stay
@@ -392,7 +397,7 @@
       if (!/\d{4}-\d{2}-\d{2}$/.test(clean)) clean += "-" + today();
       const about = file ? file.topic : clean.replace(/-?\d{4}-\d{2}-\d{2}$/, "").replace(/-/g, " ") || "chat";
       const body = fresh_.map(b => "## " + (b.classList.contains("you") ? "Me" : "Model") + "\n\n" +
-        [...b.childNodes].filter(n => n.nodeName !== "BUTTON").map(n => n.textContent).join("").trim()).join("\n\n");
+        [...b.childNodes].filter(n => n.nodeName !== "BUTTON" && n.nodeName !== "LABEL").map(n => n.textContent).join("").trim()).join("\n\n");
       const content = (file ? "" : "# Chat log: " + about + "\n\n") + "_Saved " + today() + " " + new Date().toTimeString().slice(0, 8) + "_\n\n" + body + "\n";
       say("Saving the chat to GitHub…", "working");
       let got;

@@ -464,22 +464,39 @@
     const saved = () => { if (localStorage.getItem(DRAFT) === stored) localStorage.removeItem(DRAFT); };
     if (waiting.patches) {
       show.draft("Changes to “" + waiting.page.name + "”\n" + waiting.says + "\nThe same page and note are changed. The rest stays. Not checked and no verified sources.",
-        async () => {
+        async name => {
           const page = await update(waiting);
+          if (name && name !== page.name) Object.assign(page, await rename(page, name));
           saved();
           if (window.__sketchpadOpenPage) window.__sketchpadOpenPage(page.id);
           return page;
-        }, { button: "Update page", doing: "Updating the page…", done: "✅ Page updated." });
+        }, { button: "Update page", doing: "Updating the page…", done: "✅ Page updated.", name: waiting.page.name });
       return;
     }
     const d = waiting.draft;
     show.draft("Ready: " + d.title + "\nBoxes: " + d.boxes.map(b => b.name).join(", ") + "\nWritten by " + waiting.by + ". Not checked and no verified sources.",
-      async () => {
-        const page = await save(d, waiting.md, waiting.from, target.folderName() || waiting.folder);
+      async name => {
+        const md = waiting.md.replace(/^# .*/, () => "# " + name); // the note carries the same name
+        const page = await save({ ...d, title: name }, md, waiting.from, target.folderName() || waiting.folder);
         saved();
         target.set({ id: page.id, name: page.name, folder: target.folderName() || waiting.folder }, true); // further changes go to this page
         return page;
-      });
+      }, { button: "Create page", doing: "Creating the page…", done: "✅ Page created.", name: d.title });
+  }
+
+  /**
+   * Gives an existing page a new name in the page list. Its files keep their names, so links to it still work.
+   * @param {{id: string, folder: string}} page
+   * @param {string} name
+   * @returns {Promise<{name: string}>}
+   */
+  async function rename(page, name) {
+    const res = await fetch("/api/pages/rename", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: page.id, name }) });
+    const done = await res.json().catch(() => ({}));
+    if (!done.ok) throw new Error("The changes are saved, but the name was not changed: " + (done.error || res.status));
+    target.set({ id: page.id, name: done.name, folder: page.folder }, true);
+    return { name: done.name };
   }
 
   /**
