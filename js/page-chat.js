@@ -1,7 +1,7 @@
 /*
  * page-chat.js
  * One job: the chat inside the "Make page" window, with the abilities of Ask AI: the conversation, "Create page",
- * voice (Speak to fill the box and Talk for hands free, both through Whisper when they can), answers read aloud (js/voices.js) and attached files
+ * hands-free voice (js/voice-talk.js: words appear in the box; Auto-send or Review), answers read aloud (js/voices.js) and attached files
  * (js/attach.js, shared with Ask AI). It only shows and listens. js/page-maker.js talks to the model.
  */
 (function () {
@@ -15,10 +15,11 @@
   // Long texts are spoken in short pieces, as some phones cut off a long one.
   const pieces = text => (String(text).replace(/[*#`_>|]+/g, " ").match(/[^.!?\n]+[.!?]*/g) || []).map(s => s.trim()).filter(Boolean);
   const ALOUD = "sketchpad_page_aloud_v1";
+  const SENDING = "sketchpad_page_sending_v1"; // "auto" or "review", as last chosen
 
   // send(text, show) does one turn. It resolves to false when nothing was sent, so the typed text is kept.
   // whisper (optional): { ready(), text(recording) } turns a recording into words, far better with technical names
-  // than the browser's own recognition. Mic and Talk use it when ready; Talk notices the pause with js/voice-ear.js.
+  // than the browser's own recognition. Talk uses it when ready (js/voice-talk.js).
   function create({ send, whisper }) {
     document.head.appendChild(el("style", { textContent:
       ".pm .log{flex:1 1 0;min-height:80px;overflow-y:auto;font-size:15px;line-height:1.45}.pm .log>div{white-space:pre-wrap;margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--bg-base);width:fit-content;max-width:92%}" +
@@ -26,14 +27,23 @@
       ".pm .log .btn{display:block;margin-top:8px;min-height:44px}.pm .chat{display:flex;flex-direction:column;flex:1 0 auto;min-height:0}" +
       ".pm .tools{display:flex;gap:6px;align-items:center;margin-top:6px}.pm .tools .btn{min-height:44px;min-width:44px;padding:4px 8px;white-space:nowrap}" +
       ".pm .tools :is(select,textarea){flex:1;min-width:0;margin:0}.pm .tools .talk{font-size:22px;border-color:#E07B10}.pm .tools .send{margin-left:auto;min-width:80px;font-weight:700;background:#E07B10;border-color:#E07B10;color:#111}" +
-      ".pm .tools .on{background:#E07B10;color:#111}" }));
+      ".pm .tools .on{background:#E07B10;color:#111}" +
+      ".pm .tools textarea{max-height:40vh;resize:none}.pm .switch{display:flex;flex:1}.pm .tools .switch .btn{flex:1;border-radius:0;font-size:13px}" +
+      ".pm .switch .btn:first-child{border-radius:10px 0 0 10px}.pm .switch .btn:last-child{border-radius:0 10px 10px 0}" +
+      ".pm .state{display:flex;gap:8px;align-items:center}.pm .dot{flex:none;width:14px;height:14px;border-radius:50%;display:none}" +
+      ".pm .dot[data-state]{display:block;background:#E07B10}.pm .dot[data-state=listening]{background:#e5484d;animation:pm-pulse 1.2s infinite}" +
+      ".pm .dot[data-state=hearing]{background:#3ecf5e}@keyframes pm-pulse{50%{opacity:.3}}" }));
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     const log = el("div", { className: "log" });
     log.setAttribute("aria-live", "polite");
-    const progress = el("p", { className: "say" }), hint = el("p", { className: "say" });
+    const progress = el("p", { className: "say" });
+    const dot = el("span", { className: "dot" }), hint = el("span", {}), state = el("p", { className: "say state" }, dot, hint);
+    // the one status line, with a dot that shows whether it is listening
+    const say = (words, kind) => { hint.textContent = words || ""; if (kind) dot.dataset.state = kind; else delete dot.dataset.state; };
     const input = el("textarea", { rows: 2, placeholder: "Type or speak a topic", enterKeyHint: "send" });
     // The same icons, in the same place beside the box, as in Ask AI (js/tour.js).
-    const speak = button("🎤", "Speak into the box, then check and send"), talk = button("☁️", "Talk: speak with the AI, hands free");
+    const talk = button("☁️", "Talk: speak with the AI, hands free");
+    const autoBtn = button("Auto-send", "A pause of 5 seconds sends"), reviewBtn = button("Review", "Speak as long as you like, read, then tap Send");
     const submitBtn = button("Send ➤", "Send (Enter)");
     submitBtn.classList.add("send");
     talk.classList.add("talk");
@@ -47,8 +57,22 @@
     };
     const filePicker = picker(false), folderPicker = picker(true);
     const element = el("div", { className: "chat" }, log, progress,
-      el("div", { className: "tools" }, sound, voice, files, folder, drop), attached, hint,
-      el("div", { className: "tools" }, input, speak, talk, submitBtn), filePicker, folderPicker);
+      el("div", { className: "tools extras" }, sound, voice, files, folder, drop), attached, state,
+      el("div", { className: "tools" }, input),
+      el("div", { className: "tools" }, talk, el("div", { className: "switch" }, autoBtn, reviewBtn), submitBtn), filePicker, folderPicker);
+    // the one text box grows with what is in it
+    const grow = () => { input.style.height = "auto"; if (input.scrollHeight) input.style.height = input.scrollHeight + 4 + "px"; input.scrollTop = input.scrollHeight; };
+
+    let sending = "auto";
+    try { sending = localStorage.getItem(SENDING) === "review" ? "review" : "auto"; } catch (_) {}
+    function choose(wanted) {
+      sending = wanted;
+      try { localStorage.setItem(SENDING, wanted); } catch (_) {}
+      for (const [b, v] of [[autoBtn, "auto"], [reviewBtn, "review"]]) { b.classList.toggle("on", v === wanted); b.setAttribute("aria-pressed", v === wanted); }
+    }
+    autoBtn.addEventListener("click", () => choose("auto"));
+    reviewBtn.addEventListener("click", () => choose("review"));
+    choose(sending);
 
     function showAttached(skipped) {
       const names = window.Attach ? window.Attach.names() : [];
@@ -93,166 +117,70 @@
     }
 
     // ---------- Listening ----------
-    // One recognition covers one phrase, and a new one starts after it (Chrome on Android repeats words when one is left
-    // running). mode: "" off, "speak" adds to the box, "talk" sends each phrase and listens again after the answer.
-    let mode = "", recognition = null, speaking = false; // speaking: an answer is being read in Talk
-    function showMode() {
-      speak.textContent = mode === "speak" ? "⏹" : "🎤";
-      speak.classList.toggle("on", mode === "speak");
-      talk.textContent = mode !== "talk" ? "☁️" : speaking ? "✋" : "⏹";
-      talk.title = mode !== "talk" ? "Talk: speak with the AI, hands free" : speaking ? "Interrupt" : "Stop talking";
-      talk.setAttribute("aria-label", talk.title);
-      talk.classList.toggle("on", mode === "talk");
-    }
-    let ear = null; // the phrase being listened for in a Whisper Talk
-    function release() {
-      const r = recognition, e = ear;
-      recognition = ear = null;
-      if (r) try { r.abort(); } catch (_) {}
-      if (e) e.cancel();
-    }
-    // ---------- Speak with Whisper: record until the button is tapped again, then turn it into text ----------
-    let recorder = null, limit = null;
-    const canRecord = () => !!(whisper && whisper.ready() && window.MediaRecorder && navigator.mediaDevices);
-    function dropRecording() {
-      const r = recorder;
-      recorder = null;
-      clearTimeout(limit);
-      if (r) { r.keep = false; try { r.stop(); } catch (_) {} r.stream.getTracks().forEach(t => t.stop()); }
-    }
-    function finishRecording() {
-      clearTimeout(limit);
-      if (recorder && recorder.state === "recording") recorder.stop();
-    }
-    async function record() {
-      stopVoice();
-      mode = "speak";
-      showMode();
-      hint.textContent = "Recording… tap ⏹ when you finish.";
-      let stream;
-      try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-      catch (_) { return stopVoice("The microphone is blocked. Allow it in the browser's site settings."); }
-      if (mode !== "speak" || recorder) return stream.getTracks().forEach(t => t.stop()); // stopped while the phone was asking
-      const parts = [], r = recorder = new window.MediaRecorder(stream);
-      r.keep = true;
-      r.ondataavailable = e => parts.push(e.data);
-      r.onstop = async () => {
-        stream.getTracks().forEach(t => t.stop());
-        if (!r.keep || recorder !== r) return;
-        hint.textContent = "Turning speech into text…";
-        try {
-          const words = fixNames((await whisper.text(new Blob(parts, { type: r.mimeType }))).trim());
-          if (recorder !== r) return;
-          if (words) input.value = (input.value.trim() ? input.value.trim() + " " : "") + words;
-          stopVoice(words ? "Check the words, then tap Send." : "I heard nothing. Try again.");
-        } catch (e) { if (recorder === r) stopVoice(e.message); }
-      };
-      r.start();
-      limit = setTimeout(finishRecording, 120000);
-    }
-
-    function stopVoice(message) { mode = ""; speaking = false; dropRecording(); release(); hush(); showMode(); hint.textContent = message || ""; }
-    const canHear = () => canRecord() && !!(window.VoiceEar && window.VoiceEar.supported());
-    // Talk through Whisper: record until the speaker pauses, turn it into text, send it. Tapping ⏹ instead ends Talk
-    // and puts the words in the box, to be checked before Send.
-    let kept = null; // the phrase the owner stopped by hand
+    // on: hands free is running (listen, send, read the answer, listen again). phrase: the message being heard.
+    // speaking: an answer is being read, and ☁️ has become ✋.
+    let on = false, phrase = null, speaking = false;
+    const Ear = () => window.VoiceEar;
+    const canHear = () => !!(whisper && whisper.ready() && Ear() && Ear().supported());
     const NOTHING = "I heard nothing. If you are on a voice call, end it first: it can hold the microphone.";
-    function stopAndKeep() {
-      kept = ear;
-      mode = "";
-      showMode();
-      hint.textContent = "Turning speech into text…";
-      kept.finish();
+    const CHECK = "Read it through, correct it if needed, then tap Send.";
+    function showMode() {
+      const hearing = !!phrase && !phrase.over();
+      talk.textContent = speaking ? "✋" : hearing ? "⏹" : "☁️";
+      talk.title = speaking ? "Interrupt" : hearing ? "Stop talking" : "Talk: speak with the AI, hands free";
+      talk.setAttribute("aria-label", talk.title);
+      talk.classList.toggle("on", speaking || hearing);
     }
-    function heardNothing() { stopVoice(NOTHING); add("note", NOTHING); }
-    async function hear() {
-      const say = words => () => { if (ear === mine) hint.textContent = words; };
-      hint.textContent = "Starting the mic…"; // words said before it is ready would be lost
-      const mine = ear = window.VoiceEar.phrase(say("I hear you. Pause when you finish."), say("Listening. Pause to send, or tap ⏹ to check first."));
-      let recording;
-      try { recording = await mine.done; }
-      catch (e) {
-        if (ear === mine) stopVoice(e.name === "NotAllowedError" ? "The microphone is blocked. Allow it in the browser's site settings." : "The microphone is busy or missing. End any call and try again.");
-        return;
-      }
-      if (ear !== mine) return; // closed or interrupted
-      if (!recording) return heardNothing();
-      hint.textContent = "Turning speech into text…";
-      let words;
-      try { words = fixNames((await whisper.text(recording)).trim()); }
-      catch (e) { if (ear === mine) stopVoice(e.message); return; }
-      if (ear !== mine) return;
-      // Whisper can write these for a cough or a passing noise; they are not worth a question to the model.
-      const noise = !words || /^(you|thank you|thanks for watching)?[.!\s]*$/i.test(words);
-      if (kept === mine) {
-        if (noise) return heardNothing();
-        ear = null;
-        input.value = (input.value.trim() ? input.value.trim() + " " : "") + words;
-        return stopVoice("Check the words, then tap Send.");
-      }
-      if (noise) return listen();
-      ear = null;
-      hint.textContent = "Thinking…";
-      input.value = words;
-      submit();
+    function stopVoice(message) {
+      on = speaking = false;
+      if (phrase) phrase.cancel();
+      phrase = null;
+      hush();
+      showMode();
+      say(message);
     }
     function listen() {
+      if (phrase) phrase.cancel();
       speaking = false;
+      const auto = sending === "auto";
+      const mine = phrase = window.VoiceTalk.phrase({ box: input, whisper, auto, fix: fixNames, say: (words, kind) => { if (!phrase || phrase === mine) say(words, kind); },
+        done: heard => {
+          if (phrase !== mine) return;
+          phrase = null;
+          showMode();
+          if (!auto || heard.stopped) on = false;
+          if (!heard.words) {
+            if (heard.filler && on && !heard.held) return listen(); // only "Mm" or a cough: keep listening
+            const why = heard.problem || (heard.held || heard.stopped ? "I heard no words." : NOTHING);
+            stopVoice(why);
+            if (why === NOTHING) add("note", why);
+            return;
+          }
+          if (heard.problem) { on = false; return say(heard.problem + " The words shown are from the phone: check them, then tap Send."); }
+          if (!on || heard.held) return say(CHECK);
+          submit();
+        } });
       showMode();
-      release();
-      if (mode === "talk" && canHear()) return hear();
-      const r = recognition = new Recognition();
-      let heard = "", problem = "";
-      r.lang = "en-IN";
-      r.interimResults = true;
-      r.onresult = e => {
-        const result = e.results[e.results.length - 1];
-        if (recognition !== r || heard) return; // some phones send the final words twice
-        const words = fixNames(result[0].transcript.trim());
-        if (!result.isFinal) { hint.textContent = words + "…"; return; }
-        heard = words;
-        if (mode === "speak") {
-          input.value = (input.value.trim() ? input.value.trim() + " " : "") + words;
-          hint.textContent = "Listening… check the words, then tap Send";
-        }
-      };
-      r.onerror = e => {
-        if (e.error === "not-allowed" || e.error === "service-not-allowed") problem = "The microphone is blocked. Allow it in the browser's site settings.";
-        else if (e.error !== "no-speech" && e.error !== "aborted") problem = "Voice stopped: " + e.error;
-      };
-      r.onend = () => {
-        if (recognition !== r) return;
-        recognition = null;
-        if (problem || !heard) return stopVoice(problem);
-        if (mode === "speak") return listen();
-        hint.textContent = "Thinking…";
-        input.value = heard;
-        submit();
-      };
-      try { r.start(); } catch (_) { stopVoice("Could not start the microphone. Try again."); }
     }
-    function start(wanted) {
-      if (mode === wanted) return stopVoice();
-      if (!Recognition && !(wanted === "talk" && canHear())) { hint.textContent = "This browser cannot turn speech into text. Use Chrome."; return; }
-      if (busy) return;
-      stopVoice();
-      if (voices && wanted === "talk") voices.unlock();
-      if (wanted === "talk" && canHear()) window.VoiceEar.unlock();
-      mode = wanted;
-      showMode();
-      hint.textContent = wanted === "talk" ? "Listening. Just speak." : "Listening…";
-      listen();
-    }
-    speak.addEventListener("click", () => {
-      if (mode === "speak" && recorder) return finishRecording();
-      if (mode !== "speak" && !busy && canRecord()) return record();
-      start("speak");
-    });
     talk.addEventListener("click", () => {
-      if (mode === "talk" && speaking) { hush(); hint.textContent = "Listening. Just speak."; listen(); } // ✋ interrupts the reading
-      else if (mode === "talk" && ear) stopAndKeep();
-      else start("talk");
+      if (speaking) { hush(); listen(); return; } // ✋ interrupts the reading
+      if (phrase && !phrase.over()) { on = false; phrase.stop(); showMode(); return; }
+      if (busy || phrase) return;
+      if (!(window.SpeechRecognition || window.webkitSpeechRecognition) && !canHear()) { say("This browser cannot turn speech into text. Use Chrome."); return; }
+      hush();
+      if (voices) voices.unlock();
+      if (canHear()) Ear().unlock();
+      on = true;
+      listen();
     });
+    // Touching the box holds the words: nothing is sent until Send.
+    input.addEventListener("focus", () => {
+      if (!phrase || phrase.over()) return;
+      phrase.hold();
+      showMode();
+      say("Held. Correct the words, then tap Send.", "working");
+    });
+    input.addEventListener("input", e => { if (e.isTrusted && phrase) phrase.edit(); grow(); });
 
     // ---------- The conversation ----------
     function add(kind, text, ...kids) {
@@ -264,7 +192,7 @@
       if (kind !== "you") waiting.push(text);
     }
     const show = {
-      you: text => { input.value = ""; add("you", text); },
+      you: text => { input.value = ""; grow(); add("you", text); },
       model: text => { if (text) add("model", text); },
       note: text => add("note", text),
       // A complete, checked page that waits for a tap. create() saves it and resolves to the new page.
@@ -288,16 +216,23 @@
 
     let busy = false;
     async function submit() {
+      if (phrase) { if (!phrase.over()) { phrase.hold(); showMode(); } return; } // still speaking: finish first, then Send
       const typed = input.value.trim();
       if (!typed || busy) return;
-      const talking = mode === "talk";
-      if (!talking) stopVoice(); else { release(); hush(); }
-      if (voices && aloud && !talking) voices.unlock(); // phones play sound only after a tap
+      hush();
+      speaking = false;
+      showMode();
+      say("");
+      if (voices && aloud && !on) voices.unlock(); // phones play sound only after a tap
       waiting = [];
       const sent = await send(typed, show);
-      if (sent === false) { waiting = []; if (mode === "talk") stopVoice(); return; }
-      if (mode === "talk") { speaking = true; showMode(); hint.textContent = "Speaking. Tap ✋ to interrupt."; }
-      read(() => setTimeout(() => { if (mode === "talk" && !ear && !recognition) listen(); }, 300)); // let the speaker fall silent
+      if (sent === false) { waiting = []; if (on) stopVoice(); return; }
+      if (on) { speaking = true; showMode(); say("Speaking. Tap ✋ to interrupt."); }
+      read(() => setTimeout(() => { // let the speaker fall silent before listening again
+        if (!speaking) return;
+        speaking = false;
+        if (on) listen(); else showMode();
+      }, 300));
     }
     submitBtn.addEventListener("click", submit);
     input.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy) submit(); } });

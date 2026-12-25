@@ -24,7 +24,18 @@
   // The window looks and sits like the Ask AI window: it uses the same CSS classes (js/tour.js).
   const style = el("style", { textContent:
     ".tour-bar.pm{display:flex;flex-direction:column;height:88vh;max-height:88dvh;z-index:1201}.tour-bar.pm.side{height:auto;max-height:none}" +
-    ".tour-bar.pm[hidden]{display:none}.pm p{margin:4px 0;font-size:12px;opacity:.8}.pm p:empty{display:none}.pm a{color:var(--accent)}.pm>*{flex-shrink:0}" +
+    ".tour-bar.pm[hidden]{display:none}.pm p{margin:4px 0;font-size:12px;opacity:.8}.pm p:empty{display:none}.pm a{color:var(--accent)}.pm>*{flex-shrink:0}.pm .tour-head{align-items:center}.pm .tour-head span{margin-right:auto}" +
+    // the grip: the left edge of the side window, or the top edge of the bottom window
+    ".pm .grip{position:absolute;touch-action:none}.pm.full .grip,.pm.mini .grip{display:none}" +
+    ".pm .grip::after{content:'';position:absolute;border-radius:3px;background:#E07B10}" +
+    ".pm:not(.side) .grip{left:0;right:0;top:0;height:18px;cursor:ns-resize}.pm:not(.side) .grip::after{left:calc(50% - 28px);top:6px;width:56px;height:5px}" +
+    ".pm.side .grip{left:0;top:0;bottom:0;width:18px;cursor:ew-resize}.pm.side .grip::after{left:4px;top:45%;width:5px;height:56px}" +
+    ".tour-bar.pm:not(.side):not(.full):not(.mini){padding-top:20px}.tour-bar.pm.side:not(.full){padding-left:20px}" +
+    // a window dragged low keeps only the conversation and the talk and send controls, so they stay in view
+    ".tour-bar.pm.short>p,.pm.short>.pick,.pm.short>details,.pm.short .extras{display:none}.tour-bar.pm.short>.chat{min-height:0}.pm.short .log{min-height:40px}" +
+    // full screen: only the conversation, in a column that is easy to read
+    ".tour-bar.pm.full{top:0;right:0;bottom:0;left:0;width:auto;max-width:none;height:auto;max-height:none;margin:0;border-radius:0;border-width:0;z-index:2000;padding-inline:max(10px,calc((100% - 900px) / 2))}" +
+    ".pm.full>p,.pm.full>details{display:none}.pm.full .log{font-size:17px}.pm.full .log>.model{max-width:100%}" +
     ".pm :is(textarea,input,select){display:block;width:100%;box-sizing:border-box;margin:4px 0;padding:8px;font:inherit;font-size:16px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-base);color:var(--text-primary)}" +
     ".pm .pick{display:flex;gap:6px}.pm .pick select{flex:1;min-width:0}" +
     ".pm summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:14px}" +
@@ -48,6 +59,9 @@
   const go = el("button", { type: "button", className: "btn", textContent: "Make page" });
   const close = el("button", { type: "button", className: "btn", textContent: "✕ Close" });
   const size = el("button", { type: "button", className: "btn", textContent: "▁", title: "Minimise, to see the drawing" });
+  const full = el("button", { type: "button", className: "btn", textContent: "⛶", title: "Expand to full screen, to read" });
+  full.setAttribute("aria-label", full.title);
+  const grip = el("div", { className: "grip", title: "Drag to make the window bigger or smaller" });
   // Speech to text by Whisper on Groq, with the Groq key already kept here. The names help it spell them right.
   const whisper = {
     ready: () => window.AskAi.hasKey("groq"),
@@ -70,8 +84,8 @@
     el("p", { textContent: "Or choose a text file:" }), file,
     say, el("div", { className: "row" }, go));
   const box = el("div", { className: "tour-bar chatting pm", hidden: true },
-    el("div", { className: "tour-head" }, el("span", { textContent: "🪄 Make page" }), size, close),
-    el("div", { className: "pick" }, folder, pick), key, about, chat.element, own);
+    el("div", { className: "tour-head" }, el("span", { textContent: "🪄 Make page" }), full, size, close),
+    el("div", { className: "pick" }, folder, pick), key, about, chat.element, own, grip);
   (document.querySelector(".app") || document.body).appendChild(box);
 
   // A column beside the board on a wide screen; a tall window at the bottom on a phone held upright.
@@ -79,6 +93,11 @@
   function layout() {
     const side = !box.hidden && !box.classList.contains("mini") && wide.matches;
     box.classList.toggle("side", side);
+    // The size the owner dragged to. The width is taken back when this window leaves the side, so Ask AI keeps its own.
+    const width = side ? saved(WIDTH) : 0, height = !side && !box.classList.contains("mini") && !box.classList.contains("full") ? saved(HEIGHT) : 0;
+    if (width) document.body.style.setProperty("--tour-w", fitWidth(width) + "px");
+    else document.body.style.removeProperty("--tour-w");
+    setHeight(height);
     document.body.classList.toggle("pm-on", !box.hidden && !box.classList.contains("mini"));
     if (document.body.classList.contains("tour-side") !== side) {
       document.body.classList.toggle("tour-side", side);
@@ -86,13 +105,59 @@
     }
   }
   wide.addEventListener("change", () => { if (!box.hidden) layout(); });
+  // ---------- Size: drag the edge; the board beside or above the window stays usable ----------
+  const WIDTH = "sketchpad_page_width_v1", HEIGHT = "sketchpad_page_height_v1";
+  const saved = name => { try { return +localStorage.getItem(name) || 0; } catch (_) { return 0; } };
+  const fitWidth = w => Math.round(Math.max(280, Math.min(w, window.innerWidth - 60)));
+  const fitHeight = h => Math.round(Math.max(280, Math.min(h, window.innerHeight - 60)));
+  function setHeight(height) { // 0: the usual height
+    const h = height ? fitHeight(height) : 0;
+    box.style.height = box.style.maxHeight = h ? h + "px" : "";
+    box.classList.toggle("short", !!h && h < 520);
+  }
+  grip.addEventListener("pointerdown", down => {
+    down.preventDefault();
+    grip.setPointerCapture(down.pointerId);
+    const side = box.classList.contains("side"), bottom = box.getBoundingClientRect().bottom;
+    let size = 0;
+    const move = e => {
+      size = side ? fitWidth(window.innerWidth - e.clientX) : fitHeight(bottom - e.clientY);
+      if (side) document.body.style.setProperty("--tour-w", size + "px");
+      else setHeight(size);
+    };
+    const up = () => {
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", up);
+      grip.removeEventListener("pointercancel", up);
+      if (size) try { localStorage.setItem(side ? WIDTH : HEIGHT, size); } catch (_) {}
+      layout();
+      window.dispatchEvent(new Event("resize")); // the board measures its new width
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", up);
+    grip.addEventListener("pointercancel", up);
+  });
+
+  function expand(on) {
+    box.classList.toggle("full", on);
+    full.textContent = on ? "⤡" : "⛶";
+    full.title = on ? "Back to the whiteboard" : "Expand to full screen, to read";
+    full.setAttribute("aria-label", full.title);
+  }
+  full.addEventListener("click", () => {
+    box.classList.remove("mini");
+    size.textContent = "▁";
+    expand(!box.classList.contains("full"));
+    layout();
+  });
   function hide() {
     if (box.hidden) return;
+    expand(false);
     chat.stopVoice(); // the microphone and the voice are never left on behind a closed window
     box.hidden = true;
     layout();
   }
-  size.addEventListener("click", () => { size.textContent = box.classList.toggle("mini") ? "⤢" : "▁"; layout(); });
+  size.addEventListener("click", () => { expand(false); size.textContent = box.classList.toggle("mini") ? "⤢" : "▁"; layout(); });
   // Ask AI or the Tour takes the same place, so this window makes way for it.
   document.addEventListener("click", e => { if (e.target.closest && e.target.closest("#askAiBtn,#tourBtn")) hide(); }, true);
 
