@@ -1,83 +1,152 @@
 /*
  * page-chat.js
- * One job: the chat area inside the "Make page" window: messages, the typing box, Speak, Send and "Create page".
- * It only shows things. js/page-maker.js talks to the model and creates the page.
+ * One job: the chat inside the "Make page" window, with the abilities of Ask AI: the conversation, "Create page",
+ * voice (Speak to fill the box, Talk for hands free), answers read aloud (js/voices.js) and attached files
+ * (js/attach.js, shared with Ask AI). It only shows and listens. js/page-maker.js talks to the model.
  */
 (function () {
   "use strict";
   const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+  const button = (text, title) => { const b = el("button", { type: "button", className: "btn", textContent: text, title: title || text }); b.setAttribute("aria-label", b.title); return b; };
 
-  // Technical names that speech to text often gets wrong. The heard text stays editable before Send.
+  // Technical names that speech to text often gets wrong. What was heard stays editable before Send (not in Talk).
   const NAMES = [[/\b(long|land|lang|line) ?graph\b/gi, "LangGraph"], [/\b(long|lang) ?chain\b/gi, "LangChain"]];
   const fixNames = text => NAMES.reduce((t, [heard, name]) => t.replace(heard, name), String(text));
-
-  // Speak button: what is said is added to the box. It has its own button because the floating microphone of
-  // js/voice-typing.js cannot be reached while this window is open. One recognition covers one phrase, and a new
-  // one starts after it (Chrome on Android repeats words when one is left running).
-  function microphone(input, button, say) {
-    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    let listening = null;
-    function stop(message) {
-      const r = listening;
-      listening = null;
-      button.textContent = "\uD83C\uDFA4 Speak";
-      say(message || "");
-      if (r) try { r.abort(); } catch (_) {}
-    }
-    function listen() {
-      const r = listening = new Recognition();
-      let heard = false, problem = "";
-      r.lang = "en-IN";
-      r.interimResults = true;
-      r.onresult = e => {
-        const result = e.results[e.results.length - 1];
-        if (listening !== r || heard) return; // some phones send the final words twice
-        const words = fixNames(result[0].transcript.trim());
-        if (!result.isFinal) return say(words + "\u2026");
-        heard = true;
-        input.value = (input.value.trim() ? input.value.trim() + " " : "") + words;
-        say("Listening\u2026 check the words, then tap Send");
-      };
-      r.onerror = e => {
-        if (e.error === "not-allowed" || e.error === "service-not-allowed") problem = "The microphone is blocked. Allow it in the browser's site settings.";
-        else if (e.error !== "no-speech" && e.error !== "aborted") problem = "Voice typing stopped: " + e.error;
-      };
-      r.onend = () => {
-        if (listening !== r) return;
-        if (heard && !problem) listen(); else stop(problem);
-      };
-      try { r.start(); } catch (_) { stop("Could not start the microphone. Try again."); }
-    }
-    button.textContent = "\uD83C\uDFA4 Speak";
-    button.addEventListener("click", () => {
-      if (listening) return stop();
-      if (!Recognition) return say("This browser cannot turn speech into text. Use Chrome.");
-      button.textContent = "\u25A0 Stop";
-      say("Listening\u2026");
-      listen();
-    });
-    return stop;
-  }
+  // Long texts are spoken in short pieces, as some phones cut off a long one.
+  const pieces = text => (String(text).replace(/[*#`_>|]+/g, " ").match(/[^.!?\n]+[.!?]*/g) || []).map(s => s.trim()).filter(Boolean);
+  const ALOUD = "sketchpad_page_aloud_v1";
 
   // send(text, show) does one turn. It resolves to false when nothing was sent, so the typed text is kept.
   function create({ send }) {
     document.head.appendChild(el("style", { textContent:
-      ".pm .log{max-height:36vh;overflow-y:auto;font-size:14px}.pm .log>div{white-space:pre-wrap;margin:6px 0;padding:8px 10px;border-radius:10px;background:var(--bg-base)}" +
-      ".pm .log>.you{margin-left:24px;border:1px solid var(--border-strong)}.pm .log a{display:block;padding:8px 0}" +
-      ".pm .log .btn{display:block;margin-top:8px;min-height:44px}" }));
+      ".pm .log{flex:1;min-height:140px;overflow-y:auto;font-size:15px;line-height:1.45}.pm .log>div{white-space:pre-wrap;margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--bg-base);width:fit-content;max-width:92%}" +
+      ".pm .log>.you{margin-left:auto;background:#E07B10;color:#111}.pm .log a{display:block;padding:8px 0}" +
+      ".pm .log .btn{display:block;margin-top:8px;min-height:44px}.pm .chat{display:flex;flex-direction:column;flex:1 0 auto;min-height:0}" +
+      ".pm .tools{display:flex;gap:6px;align-items:center;margin-top:6px}.pm .tools .btn{min-height:44px;min-width:44px;padding:4px 8px;white-space:nowrap}" +
+      ".pm .tools select{flex:1;min-width:0;margin:0}.pm .tools .send{margin-left:auto;min-width:80px;font-weight:700;background:#E07B10;border-color:#E07B10;color:#111}" +
+      ".pm .tools .on{background:#E07B10;color:#111}" }));
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     const log = el("div", { className: "log" });
-    const progress = el("p", { className: "say" });
-    const input = el("textarea", { rows: 2, placeholder: "Type a topic or ask, e.g. draw how LangGraph works" });
-    const button = el("button", { type: "button", className: "btn", textContent: "Send" });
-    const speak = el("button", { type: "button", className: "btn" });
-    const hint = el("p", { className: "say" });
-    const element = el("div", {}, log, progress, input, hint, el("div", { className: "row" }, speak, button));
-    const stopSpeaking = microphone(input, speak, text => { hint.textContent = text; });
+    log.setAttribute("aria-live", "polite");
+    const progress = el("p", { className: "say" }), hint = el("p", { className: "say" });
+    const input = el("textarea", { rows: 2, placeholder: "Type, or tap Speak: e.g. draw how LangGraph works", enterKeyHint: "send" });
+    const speak = button("🎤 Speak", "Speak into the box, then check and send"), talk = button("☁️ Talk", "Hands free: speak, hear the answer, speak again");
+    const submitBtn = button("Send ➤", "Send (Enter)");
+    submitBtn.classList.add("send");
+    const sound = button("🔊", "Read answers aloud"), voice = el("select", { title: "Voice that reads aloud" });
+    const files = button("📎", "Attach notes or code"), folder = button("📁", "Attach a folder"), drop = button("✕", "Remove all attached files");
+    const attached = el("p", { className: "say" });
+    const picker = whole => {
+      const p = el("input", { type: "file", multiple: true, hidden: true, webkitdirectory: whole });
+      p.addEventListener("change", async () => { const r = await window.Attach.add(p.files); p.value = ""; showAttached(r.skipped); });
+      return p;
+    };
+    const filePicker = picker(false), folderPicker = picker(true);
+    const element = el("div", { className: "chat" }, log, progress,
+      el("div", { className: "tools" }, sound, voice, files, folder, drop), attached, input, hint,
+      el("div", { className: "tools" }, speak, talk, submitBtn), filePicker, folderPicker);
 
-    function add(kind, ...kids) {
-      const bubble = el("div", { className: kind }, ...kids);
+    function showAttached(skipped) {
+      const names = window.Attach ? window.Attach.names() : [];
+      drop.hidden = !names.length;
+      attached.textContent = (names.length ? names.length + " attached: " + names.slice(0, 3).join(", ") + (names.length > 3 ? "…" : "") + ". Matching parts are sent with your message." : "") +
+        (skipped ? " " + skipped + " left out (not text, too big, or may hold secrets)." : "");
+    }
+    files.addEventListener("click", () => filePicker.click());
+    folder.addEventListener("click", () => folderPicker.click());
+    drop.addEventListener("click", () => { window.Attach.clear(); showAttached(0); });
+    files.hidden = folder.hidden = !window.Attach;
+
+    // ---------- Reading aloud ----------
+    const voices = window.Voices;
+    let aloud = true, reading = 0; // reading: a new number drops the pieces still to be said
+    try { aloud = localStorage.getItem(ALOUD) !== "off"; } catch (_) {}
+    let waiting = []; // what this turn added, to be read when the turn is over
+    const hush = () => { reading++; if (voices) voices.stop(); };
+    function read(done) {
+      const parts = pieces(waiting.join(". ")), mine = ++reading;
+      waiting = [];
+      if (!aloud || !voices || !voices.supported()) return done();
+      (function next(i) {
+        if (mine !== reading) return;
+        if (i >= parts.length) return done();
+        voices.speak(parts[i], { rate: 1, onend: () => next(i + 1), onerror: cut => { if (!cut) next(i + 1); } });
+      })(0);
+    }
+    function showSound() { sound.textContent = aloud ? "🔊" : "🔇"; }
+    sound.addEventListener("click", () => { aloud = !aloud; try { localStorage.setItem(ALOUD, aloud ? "on" : "off"); } catch (_) {} if (!aloud) hush(); showSound(); });
+    showSound();
+    sound.hidden = voice.hidden = !voices;
+    if (voices) {
+      const fill = () => { voice.replaceChildren(...voices.list().map(v => new Option(v.label, v.id))); voice.value = voices.chosen(); };
+      fill();
+      voices.changed(fill);
+      voice.addEventListener("change", () => { voices.choose(voice.value); waiting = ["This is how I sound."]; read(() => {}); });
+    }
+
+    // ---------- Listening ----------
+    // One recognition covers one phrase, and a new one starts after it (Chrome on Android repeats words when one is left
+    // running). mode: "" off, "speak" adds to the box, "talk" sends each phrase and listens again after the answer.
+    let mode = "", recognition = null;
+    function showMode() {
+      speak.textContent = mode === "speak" ? "■ Stop" : "🎤 Speak";
+      talk.textContent = mode === "talk" ? "■ Stop talk" : "☁️ Talk";
+      talk.classList.toggle("on", mode === "talk");
+    }
+    function release() { const r = recognition; recognition = null; if (r) try { r.abort(); } catch (_) {} }
+    function stopVoice(message) { mode = ""; release(); hush(); showMode(); hint.textContent = message || ""; }
+    function listen() {
+      release();
+      const r = recognition = new Recognition();
+      let heard = "", problem = "";
+      r.lang = "en-IN";
+      r.interimResults = true;
+      r.onresult = e => {
+        const result = e.results[e.results.length - 1];
+        if (recognition !== r || heard) return; // some phones send the final words twice
+        const words = fixNames(result[0].transcript.trim());
+        if (!result.isFinal) { hint.textContent = words + "…"; return; }
+        heard = words;
+        if (mode === "speak") {
+          input.value = (input.value.trim() ? input.value.trim() + " " : "") + words;
+          hint.textContent = "Listening… check the words, then tap Send";
+        }
+      };
+      r.onerror = e => {
+        if (e.error === "not-allowed" || e.error === "service-not-allowed") problem = "The microphone is blocked. Allow it in the browser's site settings.";
+        else if (e.error !== "no-speech" && e.error !== "aborted") problem = "Voice stopped: " + e.error;
+      };
+      r.onend = () => {
+        if (recognition !== r) return;
+        recognition = null;
+        if (problem || !heard) return stopVoice(problem);
+        if (mode === "speak") return listen();
+        hint.textContent = "Thinking…";
+        input.value = heard;
+        submit();
+      };
+      try { r.start(); } catch (_) { stopVoice("Could not start the microphone. Try again."); }
+    }
+    function start(wanted) {
+      if (mode === wanted) return stopVoice();
+      if (!Recognition) { hint.textContent = "This browser cannot turn speech into text. Use Chrome."; return; }
+      if (busy) return;
+      stopVoice();
+      if (voices && wanted === "talk") voices.unlock();
+      mode = wanted;
+      showMode();
+      hint.textContent = wanted === "talk" ? "Listening. Just speak." : "Listening…";
+      listen();
+    }
+    speak.addEventListener("click", () => start("speak"));
+    talk.addEventListener("click", () => start("talk"));
+
+    // ---------- The conversation ----------
+    function add(kind, text, ...kids) {
+      const bubble = el("div", { className: kind }, text, ...kids);
       log.append(bubble);
       log.scrollTop = log.scrollHeight;
+      if (kind !== "you") waiting.push(text);
     }
     const show = {
       you: text => { input.value = ""; add("you", text); },
@@ -85,7 +154,7 @@
       note: text => add("note", text),
       // A complete, checked page that waits for a tap. create() saves it and resolves to the new page.
       draft: (summary, create) => {
-        const make = el("button", { type: "button", className: "btn", textContent: "Create page" });
+        const make = button("Create page");
         const after = el("div", {});
         make.addEventListener("click", async () => {
           make.disabled = true;
@@ -98,22 +167,29 @@
           log.scrollTop = after.offsetTop + after.offsetHeight - log.offsetTop - log.clientHeight + 16; // the result must be seen
         });
         add("draft", summary, make, after);
-        log.scrollTop = log.scrollHeight;
       },
       progress: text => { progress.textContent = text; }
     };
 
+    let busy = false;
     async function submit() {
-      stopSpeaking();
       const typed = input.value.trim();
-      if (typed) await send(typed, show);
+      if (!typed || busy) return;
+      const talking = mode === "talk";
+      if (!talking) stopVoice(); else { release(); hush(); }
+      if (voices && aloud && !talking) voices.unlock(); // phones play sound only after a tap
+      waiting = [];
+      const sent = await send(typed, show);
+      if (sent === false) { waiting = []; if (mode === "talk") stopVoice(); return; }
+      read(() => { if (mode === "talk") { hint.textContent = "Listening. Just speak."; listen(); } });
     }
-    button.addEventListener("click", submit);
-    input.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!button.disabled) submit(); } });
+    submitBtn.addEventListener("click", submit);
+    input.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy) submit(); } });
 
-    return { element, show, stopSpeaking, lock: on => { button.disabled = on; } };
+    showAttached(0);
+    return { element, show, stopVoice: () => stopVoice(), refresh: () => showAttached(0), lock: on => { busy = on; submitBtn.disabled = on; } };
   }
 
-  if (typeof module !== "undefined") module.exports = { fixNames };
+  if (typeof module !== "undefined") module.exports = { fixNames, pieces };
   else window.PageChat = { create };
 })();

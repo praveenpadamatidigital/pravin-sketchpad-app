@@ -21,12 +21,16 @@
       extra: { max_tokens: 8000, reasoning: { effort: "low" } } } // room for its thinking before the answer
   };
   const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+  // The window looks and sits like the Ask AI window: it uses the same CSS classes (js/tour.js).
   const style = el("style", { textContent:
-    ".pm{width:min(560px,94vw);max-height:92vh;box-sizing:border-box;padding:14px;border-radius:14px;border:1px solid var(--border-strong);background:var(--bg-elevated);color:var(--text-primary)}" +
-    ".pm::backdrop{background:rgba(0,0,0,.6)}.pm h3{margin:0 0 6px}.pm p{margin:6px 0;font-size:13px;opacity:.8}.pm a{color:var(--accent)}" +
-    ".pm :is(textarea,input,select){display:block;width:100%;box-sizing:border-box;margin:6px 0;padding:8px;font:inherit;font-size:16px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-base);color:var(--text-primary)}" +
+    ".tour-bar.pm{display:flex;flex-direction:column;height:88vh;max-height:88dvh;z-index:1201}.tour-bar.pm.side{height:auto;max-height:none}" +
+    ".tour-bar.pm[hidden]{display:none}.pm p{margin:4px 0;font-size:12px;opacity:.8}.pm p:empty{display:none}.pm a{color:var(--accent)}.pm>*{flex-shrink:0}.pm>.chat{flex:1 0 auto}" +
+    ".pm :is(textarea,input,select){display:block;width:100%;box-sizing:border-box;margin:4px 0;padding:8px;font:inherit;font-size:16px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-base);color:var(--text-primary)}" +
+    ".pm .pick{display:flex;gap:6px}.pm .pick select{flex:1;min-width:0}" +
     ".pm summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:14px}" +
-    ".pm .row{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}.pm .btn{min-height:44px}.pm .say{white-space:pre-line;font-size:14px;opacity:1}" });
+    ".pm .row{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}.pm .btn{min-height:44px}.pm .say{white-space:pre-line;font-size:13px;opacity:1}" +
+    ".pm [hidden]{display:none !important}.pm.mini{height:auto}.pm.mini>:not(.tour-head){display:none}" +
+    "body.pm-on :is(#voicePageBtn,#voiceStatus,#qtFab){display:none !important}" });
   document.head.appendChild(style);
 
   const open = el("button", { type: "button", className: "btn", id: "makePageBtn", textContent: "🪄 Make page", title: "Chat, or give a lesson or chapter, to make a page and a note" });
@@ -42,15 +46,39 @@
   const about = el("p", {});
   const say = el("p", { className: "say" });
   const go = el("button", { type: "button", className: "btn", textContent: "Make page" });
-  const close = el("button", { type: "button", className: "btn", textContent: "Close" });
+  const close = el("button", { type: "button", className: "btn", textContent: "✕ Close" });
+  const size = el("button", { type: "button", className: "btn", textContent: "▁", title: "Minimise, to see the drawing" });
   const chat = window.PageChat.create({ send: chatSend });
   const own = el("details", {}, el("summary", { textContent: "Or make from your own text, file or GitHub" }), ask, found,
     el("p", { textContent: "Or paste text:" }), text,
     el("p", { textContent: "Or choose a text file:" }), file,
     say, el("div", { className: "row" }, go));
-  const box = el("dialog", { className: "pm" }, el("h3", { textContent: "Make a page" }), folder, pick, key, about,
-    chat.element, own, el("div", { className: "row" }, close));
-  document.body.appendChild(box);
+  const box = el("div", { className: "tour-bar chatting pm", hidden: true },
+    el("div", { className: "tour-head" }, el("span", { textContent: "🪄 Make page" }), size, close),
+    el("div", { className: "pick" }, folder, pick), key, about, chat.element, own);
+  (document.querySelector(".app") || document.body).appendChild(box);
+
+  // A column beside the board on a wide screen; a tall window at the bottom on a phone held upright.
+  const wide = window.matchMedia("(min-width:900px),(orientation:landscape) and (min-width:600px)");
+  function layout() {
+    const side = !box.hidden && !box.classList.contains("mini") && wide.matches;
+    box.classList.toggle("side", side);
+    document.body.classList.toggle("pm-on", !box.hidden && !box.classList.contains("mini"));
+    if (document.body.classList.contains("tour-side") !== side) {
+      document.body.classList.toggle("tour-side", side);
+      window.dispatchEvent(new Event("resize")); // the board measures its new width
+    }
+  }
+  wide.addEventListener("change", () => { if (!box.hidden) layout(); });
+  function hide() {
+    if (box.hidden) return;
+    chat.stopVoice(); // the microphone and the voice are never left on behind a closed window
+    box.hidden = true;
+    layout();
+  }
+  size.addEventListener("click", () => { size.textContent = box.classList.toggle("mini") ? "⤢" : "▁"; layout(); });
+  // Ask AI or the Tour takes the same place, so this window makes way for it.
+  document.addEventListener("click", e => { if (e.target.closest && e.target.closest("#askAiBtn,#tourBtn")) hide(); }, true);
 
   let from = "pasted text", busy = false, sources = [], asked = "";
   let say2 = null; // while the chat is working, progress messages go there
@@ -80,15 +108,20 @@
     window.FreeModels.load().then(list => { if (!busy) fillModels(list); });
     showService();
     if (!busy) status("");
-    box.showModal();
+    const tourEnd = document.querySelector('.tour-bar:not(.pm):not([hidden]) [title="✕ End"]');
+    if (tourEnd) tourEnd.click();
+    box.hidden = false;
+    box.classList.remove("mini");
+    size.textContent = "▁";
+    chat.refresh();
+    layout();
     const list = await fetch("/api/pages").then(r => r.json()).catch(() => ({}));
     const names = [...new Set((list.pages || []).map(p => p.folder).filter(f => f && f !== "Daily Planning" && f !== "General"))];
     const keep = folder.value || (names.includes("Learning") ? "Learning" : names[0]);
     folder.replaceChildren(...names.map(n => new Option("Folder: " + n, n)));
     if (keep) folder.value = keep;
   });
-  close.addEventListener("click", () => box.close());
-  box.addEventListener("close", () => chat.stopSpeaking()); // the microphone is never left on behind a closed window
+  close.addEventListener("click", hide);
 
   const label = path => path.replace(/\.(txt|md)$/i, "").replace("/", " · ");
   const listSources = paths => found.replaceChildren(new Option(paths.length ? "Choose a chapter or lesson" : "Nothing saved in GitHub yet", ""), ...paths.map(p => new Option(label(p), p)));
@@ -213,13 +246,15 @@
     const core = window.PageMakerCore;
     const chosen = folder.selectedOptions[0].textContent.replace("Folder: ", "");
     // Groq's free tier counts the reply room against its limit; chat replies are not forced to be JSON.
-    const extra = provider() === "groq" ? { max_tokens: 4500, reasoning_effort: "low" } : service().extra;
+    const attached = window.Attach ? window.Attach.pick(typed, 3000).text : "";
+    const extra = provider() === "groq" ? { max_tokens: attached ? 3800 : 4500, reasoning_effort: "low" } : service().extra;
     lock(true);
     say2 = show.progress;
     show.you(typed);
     try {
       if (rules === null) rules = (await fetch("/api/guide").then(r => r.json()).catch(() => ({}))).content || "";
-      const messages = [{ role: "system", content: core.chatSystem(rules) }, ...history.slice(-4), { role: "user", content: "(Chosen folder: " + chosen + ")\n" + typed.slice(0, 13000) }];
+      const messages = [{ role: "system", content: core.chatSystem(rules) }, ...history.slice(-4), { role: "user", content: "(Chosen folder: " + chosen + ")\n" + typed.slice(0, 13000) +
+        (attached ? "\n\nATTACHED (parts of the owner's files; use them as material):\n" + attached : "") }];
       const asked = messages.length;
       for (let attempt = 1; ; attempt++) {
         status(attempt === 1 ? "Writing…" : "The page was not complete. Asking the model to fix it…");
