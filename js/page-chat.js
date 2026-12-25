@@ -328,18 +328,23 @@
       you: text => { input.value = ""; grow(); editable(add("you", text), text); },
       model: text => { if (text) add("model", text); },
       note: (text, ...kids) => add("note", text, ...kids),
-      // A complete, checked page that waits for a tap. create() saves it and resolves to the new page.
-      draft: (summary, create) => {
-        const make = button("Create page");
+      // A complete, checked page (or set of changes) that waits for a tap. run() saves it and resolves to the page.
+      // words: the button and what is said around it. A newer draft takes over from an older one still waiting.
+      draft: (summary, run, words = { button: "Create page", doing: "Creating the page…", done: "✅ Page created." }) => {
+        for (const old of log.querySelectorAll(":scope > .draft")) {
+          const b = old.querySelector("button");
+          if (b) { b.nextSibling.textContent = "Replaced by the newer draft below."; b.remove(); }
+        }
+        const make = button(words.button);
         const after = el("div", {});
         make.addEventListener("click", async () => {
           make.disabled = true;
-          after.textContent = "Creating the page…";
+          after.textContent = words.doing;
           try {
-            const page = await create();
+            const page = await run();
             make.remove();
-            after.replaceChildren("✅ Page created.", el("a", { href: "?page=" + encodeURIComponent(page.id), textContent: "Open “" + page.name + "”" }));
-          } catch (e) { make.disabled = false; after.textContent = e.message + ". Your draft is kept: tap Create page again."; }
+            after.replaceChildren(words.done, el("a", { href: "?page=" + encodeURIComponent(page.id), textContent: "Open “" + page.name + "”" }));
+          } catch (e) { make.disabled = false; after.textContent = e.message + ". Your draft is kept: tap " + words.button + " again."; }
           log.scrollTop = after.offsetTop + after.offsetHeight - log.offsetTop - log.clientHeight + 16; // the result must be seen
         });
         add("draft", summary, make, after);
@@ -503,7 +508,12 @@
      * @param {HTMLElement[]} settings rows for the menu
      */
     const place = (model, settings) => menu.append(model, ...settings);
-    return { element, place, openMenu: () => showMenu(true), show, stopVoice: () => stopVoice(), refresh: () => showAttached(0), lock: on => { busy = on; submitBtn.disabled = on; } };
+    /**
+     * Puts a line just above the input box, for what the owner must always see.
+     * @param {HTMLElement} line
+     */
+    const pin = line => element.insertBefore(line, composer);
+    return { element, place, pin, openMenu: () => showMenu(true), closeMenu: () => showMenu(false), show, stopVoice: () => stopVoice(), refresh: () => showAttached(0), lock: on => { busy = on; submitBtn.disabled = on; } };
   }
 
   if (typeof module !== "undefined") module.exports = { fixNames, pieces };

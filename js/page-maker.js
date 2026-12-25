@@ -2,14 +2,15 @@
  * page-maker.js
  * One job: the "Make page" window. A chat (js/page-chat.js) or the user's own text goes to the chosen open model
  * (see SERVICES) with the user's own key, and the page and note it writes are saved to the private data repository
- * (POST /api/pages/import).
+ * (POST /api/pages/import). After that, or after a page is opened from "+", the chat changes that same page and note
+ * (POST /api/pages/update; js/page-target.js, js/page-update-core.js).
  * Nothing goes through any other server. The page rules are in js/page-maker-core.js.
  */
 (function () {
   "use strict";
   const anchor = document.getElementById("newPageBtn");
   // Online only: the laptop server has no import route and has its own page maker (Make-Page.bat).
-  if (!window.__sketchpadCloudMode || !anchor || !window.PageMakerCore || !window.PageChat || !window.AskAi || !window.FreeModels) return;
+  if (!window.__sketchpadCloudMode || !anchor || !window.PageMakerCore || !window.PageChat || !window.AskAi || !window.FreeModels || !window.PageTarget || !window.PageUpdateCore) return;
 
   const KEY = "sketchpad_ai_key_v1_", CHOICE = "sketchpad_page_model_v1", MOST = 3;
   const DRAFT = "sketchpad_page_draft_v1"; // the last checked draft, kept here until it is saved
@@ -134,8 +135,17 @@
   const box = el("div", { className: "tour-bar chatting pm", hidden: true },
     head,
     chat.element, grip);
+  // The page the chat is changing, the picker to choose one, and the "New folder" name box (js/page-target.js).
+  const target = window.PageTarget.create({ folder, onChange: page => {
+    history.length = 0; // what was said about one page must not steer another
+    forgetDraft();
+    for (const b of chat.element.querySelectorAll(".log>.draft button")) { b.nextSibling.textContent = "Dropped: not saved."; b.remove(); }
+    chat.closeMenu();
+    if (page) chat.show.note("Now updating “" + page.name + "”. Say or type what to add or change.");
+  } });
+  chat.pin(target.chip);
   // only the thin header and the chat are on view: everything else is behind "+" in the input bar
-  chat.place(pick, [keyRow, folder, limit, own]);
+  chat.place(target.picker, [folder, target.newName, pick, keyRow, limit, own]);
   own.querySelector("summary").after(about); // the privacy note is read when wanted, not over the chat
   (document.querySelector(".app") || document.body).appendChild(box);
 
@@ -296,11 +306,7 @@
     size.textContent = "▁";
     chat.refresh();
     layout();
-    const list = await fetch("/api/pages").then(r => r.json()).catch(() => ({}));
-    const names = [...new Set((list.pages || []).map(p => p.folder).filter(f => f && f !== "Daily Planning" && f !== "General"))];
-    const keep = folder.value || (names.includes("Learning") ? "Learning" : names[0]);
-    folder.replaceChildren(...names.map(n => new Option("Folder: " + n, n)));
-    if (keep) folder.value = keep;
+    target.load();
   });
   close.addEventListener("click", hide);
 
@@ -385,13 +391,13 @@
     }
     if (problems.length) throw new Error("The model's draft was not good enough, so nothing was saved. Try again.");
     const links = [...new Set(part.match(/https?:\/\/[^\s)\]>"']+/g) || [])];
-    return save(draft, core.note(draft, links, answeredBy, [source]), source, folder.value);
+    return save(draft, core.note(draft, links, answeredBy, [source]), source, target.folderName());
   }
 
   async function save(draft, md, source, into) {
     const page = window.PageMakerCore.board(draft, into, new Date().toISOString(), [source]);
     const res = await fetch("/api/pages/import", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ folder: into, page, md }) });
+      body: JSON.stringify({ folder: into, newFolder: target.isNew(into), page, md }) });
     const saved = await res.json().catch(() => ({}));
     if (!saved.ok) throw new Error("The page was made but not saved: " + (saved.error || res.status));
     return saved;
@@ -424,7 +430,7 @@
       showKey();
       return "Paste your " + service().name + " key in the key box first" + (provider() === "openrouter" && window.AskAi.hasKey("groq") ? ", or choose Groq in the model list." : ".");
     }
-    if (!folder.value) return "The folder list has not loaded. Check the GitHub connection.";
+    if (!target.folderName()) return folder.value ? "Type a name for the new folder first (tap +)." : "The folder list has not loaded. Check the GitHub connection.";
     return "";
   }
 
@@ -437,24 +443,113 @@
    * @returns {Promise<{path: string, url: string}>} where it was saved
    */
   async function storeChat({ name, path, content }) {
-    if (!path && !folder.value) throw new Error("The folder list has not loaded. Check the GitHub connection.");
+    const into = target.current() ? target.current().folder : target.folderName();
+    if (!path && !into) throw new Error("The folder list has not loaded. Check the GitHub connection.");
     const res = await fetch("/api/chat-log", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ folder: folder.value, name, path, content }) });
+      body: JSON.stringify({ folder: into, newFolder: target.isNew(into), name, path, content }) });
     const saved = await res.json().catch(() => ({}));
     if (!saved.ok) throw new Error(saved.error || "GitHub answered " + res.status + ".");
     forgetDraft();
     return saved;
   }
 
-  // Shows a draft with its "Create page" button. It stays in this browser until it is saved.
+  /**
+   * Shows a draft with its button: "Create page" for a new page, "Update page" for changes to an existing one.
+   * It stays in this browser until it is saved.
+   * @param {object} show the chat window's ways of showing things
+   * @param {object} waiting the draft: {draft, md, ...} for a new page, or {page, patches, says} for an update
+   */
   function offer(show, waiting) {
-    const d = waiting.draft, stored = JSON.stringify(waiting);
+    const stored = JSON.stringify(waiting);
+    const saved = () => { if (localStorage.getItem(DRAFT) === stored) localStorage.removeItem(DRAFT); };
+    if (waiting.patches) {
+      show.draft("Changes to “" + waiting.page.name + "”\n" + waiting.says + "\nThe same page and note are changed. The rest stays. Not checked and no verified sources.",
+        async () => {
+          const page = await update(waiting);
+          saved();
+          if (window.__sketchpadOpenPage) window.__sketchpadOpenPage(page.id);
+          return page;
+        }, { button: "Update page", doing: "Updating the page…", done: "✅ Page updated." });
+      return;
+    }
+    const d = waiting.draft;
     show.draft("Ready: " + d.title + "\nBoxes: " + d.boxes.map(b => b.name).join(", ") + "\nWritten by " + waiting.by + ". Not checked and no verified sources.",
       async () => {
-        const page = await save(d, waiting.md, waiting.from, folder.value || waiting.folder);
-        if (localStorage.getItem(DRAFT) === stored) localStorage.removeItem(DRAFT);
+        const page = await save(d, waiting.md, waiting.from, target.folderName() || waiting.folder);
+        saved();
+        target.set({ id: page.id, name: page.name, folder: target.folderName() || waiting.folder }, true); // further changes go to this page
         return page;
       });
+  }
+
+  /**
+   * Writes the waiting changes into the same board file and note.
+   * @param {{page: object, patches: object[]}} waiting
+   * @returns {Promise<{id: string, name: string}>}
+   */
+  async function update({ page, patches }) {
+    const res = await fetch("/api/pages/update", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: page.id, patches }) });
+    const saved = await res.json().catch(() => ({}));
+    if (!saved.ok) throw new Error("The page was not updated: " + (saved.error || res.status));
+    return saved;
+  }
+
+  /**
+   * The saved board and note of the page being updated.
+   * @param {{id: string}} page
+   * @returns {Promise<{board: object, md: string}>}
+   */
+  async function readPage(page) {
+    const get = async url => { const r = await fetch(url, { cache: "no-store" }); const j = await r.json().catch(() => ({})); if (!r.ok || j.ok === false) throw new Error("I could not read the page “" + page.name + "” from GitHub. " + (j.error || r.status)); return j; };
+    const id = encodeURIComponent(page.id);
+    const [board, doc] = await Promise.all([get("/api/board?page=" + id), get("/api/page-doc?page=" + id)]);
+    return { board, md: doc.content || "" };
+  }
+
+  /**
+   * One chat turn about the page being updated: an answer, or changes that wait for "Update page".
+   * Changes not yet saved are kept and the new ones are added on top of them.
+   * @param {string} typed what the owner said
+   * @param {object} show the chat window's ways of showing things
+   * @returns {Promise<void>}
+   */
+  async function changeTurn(typed, show) {
+    const core = window.PageUpdateCore, page = target.current();
+    let pending = [];
+    try { const left = JSON.parse(localStorage.getItem(DRAFT)); if (left && left.patches && left.page.id === page.id) pending = left.patches; } catch (_) {}
+    status("Reading the page…");
+    const saved = await readPage(page);
+    const now = core.applyAll(saved.board, saved.md, pending);
+    const seen = core.describe(now.board), note = core.outline(now.md, typed);
+    const attached = window.Attach ? window.Attach.pick(typed, 2000).text : "";
+    const extra = provider() === "groq" ? { max_tokens: 3500, reasoning_effort: "low" } : service().extra;
+    const messages = [{ role: "system", content: core.system(rules) }, ...earlier(), ...history.slice(-2),
+      { role: "user", content: "PAGE: " + page.name + "\n" + seen.text + "\n\nNOTE:\n" + note.text + "\n\nThe owner says:\n" + typed.slice(0, 6000) +
+        (attached ? "\n\nATTACHED (parts of the owner's files; use them as material):\n" + attached : "") }];
+    const asked = messages.length;
+    for (let attempt = 1; ; attempt++) {
+      status(attempt === 1 ? "Writing…" : "The changes were not complete. Asking the model to fix them…");
+      const reply = await model(messages, false, extra);
+      const got = core.extract(reply, finish);
+      if (got.kind === "chat") { show.model(got.text); history.push({ role: "user", content: typed.slice(0, 2000) }, { role: "assistant", content: got.text.slice(0, 2000) }); count(typed, got.text); return; }
+      const found = core.resolve(got.changes, seen, Date.now().toString(36));
+      const problems = [...got.problems, ...found.problems];
+      if (!problems.length) {
+        const patch = { ops: found.ops, notes: got.notes, drops: found.drops, unseen: note.unseen };
+        const patches = [...pending, patch];
+        const waiting = { page, patches, says: core.summary(core.applyAll(saved.board, saved.md, patches)) };
+        show.model(got.said);
+        try { localStorage.setItem(DRAFT, JSON.stringify(waiting)); } catch (_) {}
+        offer(show, waiting);
+        count(typed, got.said, got.notes);
+        history.push({ role: "user", content: typed.slice(0, 2000) }, { role: "assistant", content: got.said.slice(0, 500) });
+        return;
+      }
+      if (attempt === 3) throw new Error("The model did not give usable changes, so nothing was changed. Try again, or ask for less at a time. (" + problems[0] + ")");
+      messages.splice(asked, 2, { role: "assistant", content: reply.slice(0, 3000) },
+        { role: "user", content: "Fix these and send both blocks again, complete:\n- " + problems.join("\n- ") });
+    }
   }
 
   // One chat turn. A reply that holds a page is checked and sent back to be fixed if needed. It is saved, with no
@@ -474,6 +569,7 @@
   async function newChat(show) {
     if (busy) return;
     forgetDraft();
+    target.set(null, true); // a new chat makes a new page unless one is opened again
     if (!history.length) {
       chatLength = 0;
       showUsed();
@@ -507,7 +603,7 @@
     const missing = takeKey();
     if (missing) { explain(show, missing); return false; }
     const core = window.PageMakerCore;
-    const chosen = folder.selectedOptions[0].textContent.replace("Folder: ", "");
+    const chosen = target.folderName();
     // Groq's free tier counts the reply room against its limit; chat replies are not forced to be JSON.
     const attached = window.Attach ? window.Attach.pick(typed, 3000).text : "";
     const extra = provider() === "groq" ? { max_tokens: attached ? 3800 : 4500, reasoning_effort: "low" } : service().extra;
@@ -516,6 +612,8 @@
     show.you(typed);
     try {
       if (rules === null) rules = (await fetch("/api/guide").then(r => r.json()).catch(() => ({}))).content || "";
+      if (target.current()) await changeTurn(typed, show);
+      else {
       const messages = [{ role: "system", content: core.chatSystem(rules) }, ...earlier(), ...history.slice(-4), { role: "user", content: "(Chosen folder: " + chosen + ")\n" + typed.slice(0, 13000) +
         (attached ? "\n\nATTACHED (parts of the owner's files; use them as material):\n" + attached : "") }];
       const asked = messages.length;
@@ -527,7 +625,7 @@
         if (!got.problems.length) {
           const by = answeredBy;
           show.model(got.said);
-          const waiting = { draft: got.draft, md: core.chatNote(got.draft, got.notes, by), from: "chat: " + typed.slice(0, 80), by, folder: folder.value };
+          const waiting = { draft: got.draft, md: core.chatNote(got.draft, got.notes, by), from: "chat: " + typed.slice(0, 80), by, folder: chosen };
           try { localStorage.setItem(DRAFT, JSON.stringify(waiting)); } catch (_) {}
           offer(show, waiting);
           count(typed, got.said, got.notes);
@@ -538,6 +636,7 @@
         if (attempt === 3) throw new Error("The model did not give a complete page, so nothing was saved. Try again or choose another model. (" + got.problems[0] + ")");
         messages.splice(asked, 2, { role: "assistant", content: reply.slice(0, 3000) },
           { role: "user", content: "Fix these and send both blocks again, complete:\n- " + got.problems.join("\n- ") });
+      }
       }
     } catch (e) { explain(show, e.message); }
     say2 = null;

@@ -1170,6 +1170,20 @@
     }
     return out;
   }
+  /**
+   * The folder to save into: an existing one by name, or (when the owner is making a new folder) a new one.
+   * The app lists a new folder by itself once it holds a board file (js/folder-discovery.js).
+   * @param {string} name folder name as shown
+   * @param {boolean} fresh true when the owner chose "New folder"
+   * @returns {?{folder: string, dir: string}} null when the name cannot be used
+   */
+  function folderFor(name, fresh) {
+    var label = String(name || "").trim().slice(0, 40), dir = slugify(label);
+    var hit = DOMAINS.find(function (f) { return f.folder.toLowerCase() === label.toLowerCase() || (fresh && f.dir.toLowerCase() === dir); });
+    if (hit) return hit;
+    if (!fresh || !dir || label.toLowerCase() === "general" || !FolderDiscovery.isCandidateDir(dir)) return null;
+    return { folder: label, dir: dir, fresh: true };
+  }
   async function findEntry(pid) { var id = safePageId(pid); return (await buildCatalog()).find(function (e) { return e.id === id; }) || null; }
   async function pageRel(pid) {
     var id = safePageId(pid);
@@ -1415,7 +1429,7 @@
     // One chat is one file: the first save creates it (never over another), later saves of that chat append to it.
     if (pathname === "/api/chat-log" && method === "POST") {
       var cl = parseJson(await bodyOf(input, init)) || {};
-      var cfd = DOMAINS.find(function (f) { return f.folder === cl.folder; });
+      var cfd = folderFor(cl.folder, cl.newFolder);
       var mine = DOMAINS.some(function (f) { return cl.path && cl.path.indexOf(f.dir + "/chat-logs/") === 0 && /\/[a-z0-9-]+-log\.md$/.test(cl.path); });
       if (typeof cl.content !== "string" || !(mine || (cfd && /^[a-z0-9-]{1,80}-log\.md$/.test(cl.name || "")))) return jsonResponse({ ok: false, error: "folder, name and content are required" }, 400);
       var cpath = mine ? cl.path : cfd.dir + "/chat-logs/" + cl.name;
@@ -1432,7 +1446,7 @@
       patient++;
       try {
       var ib = parseJson(await bodyOf(input, init)) || {};
-      var ifd = DOMAINS.find(function (f) { return f.folder === ib.folder; });
+      var ifd = folderFor(ib.folder, ib.newFolder);
       if (!ifd || !ib.page || !Array.isArray(ib.page.items) || typeof ib.md !== "string") return jsonResponse({ ok: false, error: "folder, page and md are required" }, 400);
       var icat = await buildCatalog(), iused = new Set(icat.map(function (e) { return e.id; }));
       var ifiles = await ghListDir(ifd.dir, true), ipages = await ghListDir("pages", true);
@@ -1444,10 +1458,34 @@
       await ghPutFile(idoc, ib.md.split("(/?page=" + ib.page.pageId + ")").join("(/?page=" + iid + ")"), "Sketchpad: notes for " + iname);
       await ghPutFile(irel, JSON.stringify(irec, null, 2), "Sketchpad: create " + irel);
       var ireg = { id: iid, name: iname, folder: ifd.folder, file: irel };
+      if (ifd.fresh) { // the folder must be in the menu at once
+        delete listCache[""]; forgetCatalog();
+        if (!DOMAINS.some(function (f) { return f.dir === ifd.dir; })) DOMAINS.push({ folder: ifd.folder, dir: ifd.dir, discovered: true });
+      }
       await writeIndexEntries((await rawIndexPages()).concat([ireg]));
       lastCatalog = icat.concat([ireg]);
       catalogCache = { pages: lastCatalog, at: Date.now() };
       return jsonResponse({ ok: true, id: iid, name: iname });
+      } finally { patient--; }
+    }
+    // "Make page" changing a page that exists: the same board file and the same note are written again. No new file, no
+    // copy. The changes are applied to what is saved NOW, so edits made since the draft are kept.
+    if (pathname === "/api/pages/update" && method === "POST") {
+      patient++;
+      try {
+      var ub = parseJson(await bodyOf(input, init)) || {};
+      var uid = safePageId(ub.id);
+      var ue = await findEntry(uid);
+      if (!ue || !Array.isArray(ub.patches)) return jsonResponse({ ok: false, error: "that page is not found" }, 404);
+      var urel = await pageRel(uid), udoc = urel.replace(/\.json$/i, ".md");
+      var uf = await ghGetFile(urel, true), uboard = uf.exists ? parseJson(uf.text) : null;
+      if (!uboard || !Array.isArray(uboard.items)) return jsonResponse({ ok: false, error: "the page file cannot be read" }, 409);
+      var um = await ghGetFile(udoc, true);
+      var done = PageUpdateCore.applyAll(uboard, um.exists ? um.text.replace(/^\uFEFF/, "") : "# " + ue.name + "\n", ub.patches);
+      if (done.md !== (um.exists ? um.text.replace(/^\uFEFF/, "") : "")) await ghPutFile(udoc, done.md, "Sketchpad: update notes " + udoc);
+      var urec = Object.assign({}, done.board, { updatedAt: new Date().toISOString(), clientId: "make_page", docLink: udoc });
+      await ghPutFile(urel, JSON.stringify(urec, null, 2), "Sketchpad: update " + urel);
+      return jsonResponse({ ok: true, id: uid, name: ue.name, folder: ue.folder });
       } finally { patient--; }
     }
     if (pathname === "/api/pages/create" && method === "POST") {
@@ -6865,6 +6903,8 @@
 <script src="js/voice-ear.js"></script>
 <script src="js/voice-talk.js"></script>
 <script src="js/page-chat.js"></script>
+<script src="js/page-update-core.js"></script>
+<script src="js/page-target.js"></script>
 <script src="js/page-maker.js"></script>
 <script src="js/tour.js"></script>
 <script src="js/box-links.js"></script>
