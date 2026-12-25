@@ -20,10 +20,13 @@
   // send(text, show) does one turn. It resolves to false when nothing was sent, so the typed text is kept.
   // whisper (optional): { ready(), text(recording) } turns a recording into words, far better with technical names
   // than the browser's own recognition. Talk uses it when ready (js/voice-talk.js).
-  function create({ send, whisper }) {
+  // fresh(show) starts a new chat, keeping a summary of this one. full() says why nothing more can be sent, or "".
+  function create({ send, whisper, fresh, full }) {
     document.head.appendChild(el("style", { textContent:
       ".pm .log{flex:1 1 0;min-height:80px;overflow-y:auto;font-size:15px;line-height:1.45}.pm .log>div{white-space:pre-wrap;margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--bg-base);width:fit-content;max-width:92%}" +
       ".pm .log>.you{margin-left:auto;background:#E07B10;color:#111;cursor:pointer}.pm .log a{display:block;padding:8px 0}" +
+      ".pm .log>.summary{max-width:100%;border:1px dashed #E07B10;font-size:14px}.pm .log>.old{max-width:100%;width:100%;box-sizing:border-box}.pm .log>.old>summary{min-height:36px}" +
+      ".pm .old>div{white-space:pre-wrap;margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--bg-base)}.pm .old>.you{background:#E07B10;color:#111}" +
       ".pm .log .btn{display:block;margin-top:8px;min-height:44px}.pm .chat{display:flex;flex-direction:column;flex:1 0 auto;min-height:0}" +
       ".pm .tools{display:flex;gap:6px;align-items:center;margin-top:6px}.pm .tools .btn{min-height:44px;min-width:44px;padding:4px 8px;white-space:nowrap}" +
       ".pm .tools :is(select,textarea){flex:1;min-width:0;margin:0}.pm .tools .talk{font-size:22px;border-color:#E07B10}.pm .tools .send{margin-left:auto;min-width:80px;font-weight:700;background:#E07B10;border-color:#E07B10;color:#111}" +
@@ -69,8 +72,9 @@
       return p;
     };
     const filePicker = picker(false), folderPicker = picker(true);
+    const keep = button("💾", "Save this chat to a file"), newChat = button("✚", "New chat, keeping a short summary of this one");
     const element = el("div", { className: "chat" }, log, progress,
-      el("div", { className: "tools extras" }, sound, voice, files, folder, drop), attached, state,
+      el("div", { className: "tools extras" }, newChat, keep, sound, voice, files, folder, drop), attached, state,
       el("div", { className: "tools" }, input),
       el("div", { className: "tools" }, talk, autoSwitch, submitBtn), filePicker, folderPicker);
     /** Makes the text box as tall as its text. */
@@ -282,8 +286,64 @@
         });
         add("draft", summary, make, after);
       },
-      progress: text => { progress.textContent = text; }
+      progress: text => { progress.textContent = text; },
+      // starts over with what the old chat was about on top, not read aloud; the old chat stays, folded away
+      restart: summary => {
+        const card = el("div", { className: "summary" }, el("strong", { textContent: "Earlier chat, in short" }), "\n" + summary);
+        const old = el("details", { className: "old" }, el("summary", { textContent: "Earlier chat (tap to open)" }), ...log.childNodes);
+        log.replaceChildren(old, ...(summary ? [card] : []));
+        log.scrollTop = 0;
+        waiting = [];
+      }
     };
+
+    /**
+     * The whole conversation as Markdown, the folded earlier chats included.
+     * @returns {string} empty when nothing has been said
+     */
+    function transcript() {
+      return [...log.querySelectorAll("div.you, div.model, div.draft, div.summary")].map(b =>
+        "## " + (b.classList.contains("you") ? "Me" : b.classList.contains("summary") ? "Summary" : "Model") + "\n\n" +
+        [...b.childNodes].filter(n => n.nodeName !== "BUTTON").map(n => n.textContent).join("").trim()).join("\n\n");
+    }
+    /** Downloads the conversation as a .md file, named by date and time. */
+    function saveChat() {
+      const text = transcript();
+      if (!text) return show.note("There is nothing to save yet.");
+      const now = new Date(), two = n => String(n).padStart(2, "0");
+      const name = "chat-" + now.getFullYear() + "-" + two(now.getMonth() + 1) + "-" + two(now.getDate()) + "-" + two(now.getHours()) + two(now.getMinutes()) + ".md";
+      const url = URL.createObjectURL(new Blob(["# Make page chat\n\n" + text + "\n"], { type: "text/markdown" }));
+      el("a", { href: url, download: name }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      say("Saved " + name);
+    }
+    /** Starts a new chat, if nothing is running. */
+    function startNew() {
+      if (busy) return;
+      stopVoice();
+      fresh(show);
+    }
+    /**
+     * Says why nothing more can be sent, with Save and New chat right there. Shown once, then scrolled to.
+     * @param {string} why the message to show
+     */
+    function blocked(why) {
+      stopVoice();
+      let card = log.querySelector(":scope > .limit");
+      if (!card) {
+        const save = el("button", { type: "button", className: "btn", textContent: "💾 Save chat" });
+        const clear = el("button", { type: "button", className: "btn", textContent: "✚ New chat" });
+        // the two ways out of a full chat: keep it, or start over
+        save.addEventListener("click", saveChat);
+        clear.addEventListener("click", startNew);
+        card = add("note limit", why, save, clear);
+      }
+      log.scrollTop = log.scrollHeight;
+      say(why);
+    }
+    // the same two actions, always there above the text box
+    keep.addEventListener("click", saveChat);
+    newChat.addEventListener("click", startNew);
 
     let busy = false;
     /**
@@ -294,6 +354,8 @@
       if (phrase) { if (!phrase.over()) { phrase.hold(); showMode(); } return; } // still speaking: finish first, then Send
       const typed = input.value.trim();
       if (!typed || busy) return;
+      const why = full && full();
+      if (why) return blocked(why); // the words stay in the box for the new chat
       hush();
       speaking = false;
       showMode();

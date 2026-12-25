@@ -32,12 +32,13 @@
     ".pm.side .grip{left:0;top:0;bottom:0;width:18px;cursor:ew-resize}.pm.side .grip::after{left:4px;top:45%;width:5px;height:56px}" +
     ".tour-bar.pm:not(.side):not(.full):not(.mini){padding-top:20px}.tour-bar.pm.side:not(.full){padding-left:20px}" +
     // a window dragged low keeps only the conversation and the talk and send controls, so they stay in view
-    ".tour-bar.pm.short>p,.pm.short>.pick,.pm.short>details,.pm.short .extras{display:none}.tour-bar.pm.short>.chat{min-height:0}.pm.short .log{min-height:40px}" +
+    ".tour-bar.pm.short>p,.pm.short>.pick,.pm.short>details,.pm.short>.limit-row,.pm.short .extras{display:none}.tour-bar.pm.short>.chat{min-height:0}.pm.short .log{min-height:40px}" +
     // full screen: only the conversation, in a column that is easy to read
     ".tour-bar.pm.full{top:0;right:0;bottom:0;left:0;width:auto;max-width:none;height:auto;max-height:none;margin:0;border-radius:0;border-width:0;z-index:2000;padding-inline:max(10px,calc((100% - 900px) / 2))}" +
-    ".pm.full>p,.pm.full>details{display:none}.pm.full .log{font-size:17px}.pm.full .log>.model{max-width:100%}" +
+    ".pm.full>p,.pm.full>details,.pm.full>.limit-row{display:none}.pm.full .log{font-size:17px}.pm.full .log>.model{max-width:100%}" +
     ".pm :is(textarea,input,select){display:block;width:100%;box-sizing:border-box;margin:4px 0;padding:8px;font:inherit;font-size:16px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-base);color:var(--text-primary)}" +
     ".pm .pick{display:flex;gap:6px}.pm .pick select{flex:1;min-width:0}" +
+    ".pm .limit-row{display:flex;align-items:center;gap:6px;min-height:40px;font-size:13px}.pm .limit-row input{display:inline-block;width:auto;margin:0;padding:4px 6px}.pm .limit-row input[type=checkbox]{width:22px;height:22px}.pm .limit-row input[type=number]{width:84px}.pm .limit-row .used{margin-left:auto;opacity:.7}" +
     ".pm summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:14px}" +
     ".pm .row{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}.pm .btn{min-height:44px}.pm .say{white-space:pre-line;font-size:13px;opacity:1}" +
     ".tour-bar.pm>.chat{flex:1 1 0;min-height:250px}.pm [hidden]{display:none !important}.pm.mini{height:auto}.pm.mini>:not(.tour-head){display:none}" +
@@ -80,14 +81,48 @@
       return String((await res.json()).text || "");
     }
   };
-  const chat = window.PageChat.create({ send: chatSend, whisper });
+  const chat = window.PageChat.create({ send: chatSend, whisper, fresh: newChat, full: limitReached });
+  // The word limit of one chat: at the limit nothing more is sent until a new chat is started.
+  const LIMIT = "sketchpad_page_limit_v1", WORDS = "sketchpad_page_words_v1", DEFAULT_WORDS = 3000;
+  let chatLength = 0; // words said by both sides since the last new chat
+  const limitOn = el("input", { type: "checkbox", checked: true });
+  const limitBox = el("input", { type: "number", min: 100, step: 500, value: DEFAULT_WORDS, inputMode: "numeric" });
+  limitBox.setAttribute("aria-label", "Most words in one chat");
+  const used = el("span", { className: "used" });
+  const limit = el("label", { className: "limit-row" }, limitOn, "Chat limit", limitBox, "words", used);
+  try { limitOn.checked = localStorage.getItem(LIMIT) !== "off"; limitBox.value = +localStorage.getItem(WORDS) || DEFAULT_WORDS; } catch (_) {}
+  /**
+   * The most words one chat may hold.
+   * @returns {number}
+   */
+  const maxWords = () => +limitBox.value > 0 ? +limitBox.value : DEFAULT_WORDS;
+  /** Shows how many words this chat has used. */
+  const showUsed = () => { used.textContent = chatLength.toLocaleString("en-IN") + " used"; };
+  /**
+   * Adds the words of one question and its answer to the count.
+   * @param {...string} texts what was said
+   */
+  function count(...texts) {
+    chatLength += texts.join(" ").split(/\s+/).filter(Boolean).length;
+    showUsed();
+  }
+  /**
+   * Why nothing more can be sent in this chat.
+   * @returns {string} empty while there is room
+   */
+  function limitReached() {
+    return limitOn.checked && chatLength >= maxWords() ? "Word limit reached (" + maxWords().toLocaleString("en-IN") + "). Save the chat if you want it, then start a new chat." : "";
+  }
+  // a new number or switching the limit off is remembered in this browser
+  limit.addEventListener("change", () => { try { localStorage.setItem(LIMIT, limitOn.checked ? "on" : "off"); localStorage.setItem(WORDS, maxWords()); } catch (_) {} });
+  showUsed();
   const own = el("details", {}, el("summary", { textContent: "Or make from your own text, file or GitHub" }), ask, found,
     el("p", { textContent: "Or paste text:" }), text,
     el("p", { textContent: "Or choose a text file:" }), file,
     say, el("div", { className: "row" }, go));
   const box = el("div", { className: "tour-bar chatting pm", hidden: true },
     el("div", { className: "tour-head" }, el("span", { textContent: "🪄 Make page" }), full, size, close),
-    el("div", { className: "pick" }, folder, pick), key, about, chat.element, own, grip);
+    el("div", { className: "pick" }, folder, pick), limit, key, about, chat.element, own, grip);
   (document.querySelector(".app") || document.body).appendChild(box);
 
   // A column beside the board on a wide screen; a tall window at the bottom on a phone held upright.
@@ -350,6 +385,42 @@
   // copying, only when the owner taps "Create page".
   let rules = null;
   const history = [];
+  let summary = ""; // what earlier chats were about, sent along so the model can follow
+  /** @returns {Array<{role:string,content:string}>} the earlier chats as two messages, or none */
+  const earlier = () => summary ? [{ role: "user", content: "Summary of our earlier chat, for context:\n" + summary }, { role: "assistant", content: "Noted." }] : [];
+
+  /**
+   * Starts a new chat: the old one is folded away and put into a few lines. It works without the summary too,
+   * so a failed model call never leaves the chat stuck at its limit.
+   * @param {object} show the chat window's ways of showing things
+   * @returns {Promise<void>}
+   */
+  async function newChat(show) {
+    if (busy) return;
+    if (!history.length) return show.note("There is nothing to clear yet.");
+    lock(true);
+    say2 = show.progress;
+    let failed = takeKey();
+    if (!failed) {
+      try {
+        status("Summing up this chat…");
+        const talk = history.map(m => (m.role === "user" ? "Owner: " : "Model: ") + m.content.slice(0, 600)).join("\n").slice(-6000);
+        const extra = provider() === "groq" ? { max_tokens: 900, reasoning_effort: "low" } : service().extra;
+        const reply = await model([{ role: "system", content: "Sum up this chat in at most five short bullet points: the topic, what was decided, the pages drafted and what is still open. Only the bullets." },
+          { role: "user", content: (summary ? "Before this chat:\n" + summary + "\n\n" : "") + talk }], false, extra);
+        summary = reply.replace(/<think>[\s\S]*?<\/think>/g, "").trim().slice(0, 1500);
+      } catch (e) { failed = e.message; }
+    }
+    history.length = 0;
+    chatLength = 0;
+    showUsed();
+    show.restart(failed ? "" : summary);
+    if (failed) show.note("New chat started without a summary. " + failed);
+    try { const left = JSON.parse(localStorage.getItem(DRAFT)); if (left) offer(show, left); } catch (_) {} // an unsaved page is not lost
+    say2 = null;
+    show.progress("");
+    lock(false);
+  }
   async function chatSend(typed, show) {
     if (busy) return false;
     const missing = takeKey();
@@ -364,20 +435,21 @@
     show.you(typed);
     try {
       if (rules === null) rules = (await fetch("/api/guide").then(r => r.json()).catch(() => ({}))).content || "";
-      const messages = [{ role: "system", content: core.chatSystem(rules) }, ...history.slice(-4), { role: "user", content: "(Chosen folder: " + chosen + ")\n" + typed.slice(0, 13000) +
+      const messages = [{ role: "system", content: core.chatSystem(rules) }, ...earlier(), ...history.slice(-4), { role: "user", content: "(Chosen folder: " + chosen + ")\n" + typed.slice(0, 13000) +
         (attached ? "\n\nATTACHED (parts of the owner's files; use them as material):\n" + attached : "") }];
       const asked = messages.length;
       for (let attempt = 1; ; attempt++) {
         status(attempt === 1 ? "Writing…" : "The page was not complete. Asking the model to fix it…");
         const reply = await model(messages, false, extra);
         const got = core.extract(reply, finish);
-        if (got.kind === "chat") { show.model(got.text); history.push({ role: "user", content: typed.slice(0, 2000) }, { role: "assistant", content: got.text.slice(0, 2000) }); break; }
+        if (got.kind === "chat") { show.model(got.text); history.push({ role: "user", content: typed.slice(0, 2000) }, { role: "assistant", content: got.text.slice(0, 2000) }); count(typed, got.text); break; }
         if (!got.problems.length) {
           const by = answeredBy;
           show.model(got.said);
           const waiting = { draft: got.draft, md: core.chatNote(got.draft, got.notes, by), from: "chat: " + typed.slice(0, 80), by, folder: folder.value };
           try { localStorage.setItem(DRAFT, JSON.stringify(waiting)); } catch (_) {}
           offer(show, waiting);
+          count(typed, got.said, got.notes);
           history.push({ role: "user", content: typed.slice(0, 2000) }, { role: "assistant",
             content: "I drafted the page \"" + got.draft.title + "\" with these boxes: " + got.draft.boxes.map(b => b.name).join(", ") + "." });
           break;
