@@ -21,17 +21,18 @@
   // whisper (optional): { ready(), text(recording) } turns a recording into words, far better with technical names
   // than the browser's own recognition. Talk uses it when ready (js/voice-talk.js).
   // fresh(show) starts a new chat, keeping a summary of this one. full() says why nothing more can be sent, or "".
-  function create({ send, whisper, fresh, full }) {
+  function create({ send, whisper, fresh, full, store }) {
     document.head.appendChild(el("style", { textContent:
       ".pm .log{flex:1 1 0;min-height:80px;overflow-y:auto;font-size:15px;line-height:1.45}.pm .log>div{white-space:pre-wrap;margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--bg-base);width:fit-content;max-width:92%}" +
       ".pm .log>.you{margin-left:auto;background:#E07B10;color:#111;cursor:pointer}.pm .log a{display:block;padding:8px 0}" +
-      ".pm .log>.summary{max-width:100%;border:1px dashed #E07B10;font-size:14px}.pm .log>.old{max-width:100%;width:100%;box-sizing:border-box}.pm .log>.old>summary{min-height:36px}" +
-      ".pm .old>div{white-space:pre-wrap;margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--bg-base)}.pm .old>.you{background:#E07B10;color:#111}" +
+      ".pm .log>.summary{max-width:100%;border:1px dashed #E07B10;font-size:14px}.pm .log>.saved{font-size:13px}.pm .log>.saved a{display:inline;padding:0}.pm .log>.naming input{margin:6px 0 0}" +
       ".pm .log .btn{display:block;margin-top:8px;min-height:44px}.pm .chat{display:flex;flex-direction:column;flex:1 0 auto;min-height:0}" +
       ".pm .tools{display:flex;gap:6px;align-items:center;margin-top:6px}.pm .tools .btn{min-height:44px;min-width:44px;padding:4px 8px;white-space:nowrap}" +
       ".pm .tools :is(select,textarea){flex:1;min-width:0;margin:0}.pm .tools .talk{font-size:22px;border-color:#E07B10}.pm .tools .send{margin-left:auto;min-width:80px;font-weight:700;background:#E07B10;border-color:#E07B10;color:#111}" +
       ".pm .tools .on{background:#E07B10;color:#111}" +
-      ".pm .tools textarea{max-height:40vh;resize:none}" +
+      // New chat and Save carry their names, so this row may take a second line on a narrow phone
+      ".pm .tools.extras{flex-wrap:wrap}.pm .tools.extras select{min-width:90px}" +
+      ".pm .tools textarea{max-height:20vh;resize:none}" +
       // the slide switch: a small track with a knob that sits left when on (orange) and right when off. The whole label is the tap area.
       ".pm .tools .auto{display:flex;gap:6px;align-items:center;min-height:44px;font-size:13px;cursor:pointer;white-space:nowrap;touch-action:pan-y;user-select:none}" +
       ".pm .tools .auto input{appearance:none;-webkit-appearance:none;width:36px;height:20px;flex:none;margin:0;padding:0;border:0;border-radius:10px;background:#55607f;position:relative;cursor:pointer}" +
@@ -72,7 +73,7 @@
       return p;
     };
     const filePicker = picker(false), folderPicker = picker(true);
-    const keep = button("💾", "Save this chat to a file"), newChat = button("✚", "New chat, keeping a short summary of this one");
+    const keep = button("💾 Save", "Save this chat to a file"), newChat = button("✚ New chat", "New chat, keeping a short summary of this one");
     const element = el("div", { className: "chat" }, log, progress,
       el("div", { className: "tools extras" }, newChat, keep, sound, voice, files, folder, drop), attached, state,
       el("div", { className: "tools" }, input),
@@ -287,40 +288,100 @@
         add("draft", summary, make, after);
       },
       progress: text => { progress.textContent = text; },
-      // starts over with what the old chat was about on top, not read aloud; the old chat stays, folded away
+      // starts over with what the old chat was about on top, not read aloud; only links to saved chats stay
       restart: summary => {
         const card = el("div", { className: "summary" }, el("strong", { textContent: "Earlier chat, in short" }), "\n" + summary);
-        const old = el("details", { className: "old" }, el("summary", { textContent: "Earlier chat (tap to open)" }), ...log.childNodes);
-        log.replaceChildren(old, ...(summary ? [card] : []));
+        log.replaceChildren(...log.querySelectorAll(":scope > .saved"), ...(summary ? [card] : []));
         log.scrollTop = 0;
         waiting = [];
       }
     };
 
+    let file = null; // this chat's log: { path, url, topic }, from its first save until New chat
+    /** @returns {HTMLElement[]} the messages not yet written to the log */
+    const unsaved = () => [...log.querySelectorAll(":scope > .you, :scope > .model, :scope > .draft")].filter(b => !b.dataset.logged);
     /**
-     * The whole conversation as Markdown, the folded earlier chats included.
-     * @returns {string} empty when nothing has been said
+     * @param {string} text
+     * @returns {string} the text as part of a file name: small letters, digits and hyphens
      */
-    function transcript() {
-      return [...log.querySelectorAll("div.you, div.model, div.draft, div.summary")].map(b =>
-        "## " + (b.classList.contains("you") ? "Me" : b.classList.contains("summary") ? "Summary" : "Model") + "\n\n" +
+    const slug = text => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+    /** @returns {string} today, as 2026-12-25 in the phone's own time */
+    const today = () => new Date().toLocaleDateString("en-CA");
+    /**
+     * The first words of the chat's first message, without the small ones.
+     * @returns {string}
+     */
+    function topic() {
+      const first = log.querySelector(":scope > .you");
+      const words = slug(first ? first.textContent : "").split("-").filter(w => w && !/^(a|an|the|of|and|to|with|for|me|my|please|draw|make|create|explain|what|is|how|can|you|i|in|on)$/.test(w));
+      return words.slice(0, 4).join("-") || "chat";
+    }
+    /**
+     * Appends the new messages to this chat's file in the private GitHub data. Only when GitHub confirms it are they
+     * cleared from the chat, leaving a link to the file.
+     * @param {string} [name] file name for the first save
+     * @returns {Promise<boolean>} false when nothing could be written; the chat is then left as it is
+     */
+    async function write(name) {
+      const fresh_ = unsaved();
+      if (!fresh_.length) return true;
+      // the name is always topic-date-log.md, also when the owner typed only the topic
+      let clean = slug(String(name || "").replace(/\.md$/i, "").replace(/-?log$/i, "")) || topic();
+      if (!/\d{4}-\d{2}-\d{2}$/.test(clean)) clean += "-" + today();
+      const about = file ? file.topic : clean.replace(/-?\d{4}-\d{2}-\d{2}$/, "").replace(/-/g, " ") || "chat";
+      const body = fresh_.map(b => "## " + (b.classList.contains("you") ? "Me" : "Model") + "\n\n" +
         [...b.childNodes].filter(n => n.nodeName !== "BUTTON").map(n => n.textContent).join("").trim()).join("\n\n");
+      const content = (file ? "" : "# Chat log: " + about + "\n\n") + "_Saved " + today() + " " + new Date().toTimeString().slice(0, 8) + "_\n\n" + body + "\n";
+      say("Saving the chat to GitHub…", "working");
+      let got;
+      try { got = await store({ name: clean + "-log.md", path: file && file.path, content }); }
+      catch (e) {
+        say("");
+        add("note", "The chat was NOT saved. " + e.message + " Nothing was cleared.");
+        return false;
+      }
+      say("");
+      file = { path: got.path, url: got.url, topic: about };
+      for (const b of fresh_) b.dataset.logged = "1";
+      // the reading area is left clean: a link to the file, and a drafted page that still waits to be created
+      const waitingPages = [...log.querySelectorAll(":scope > .draft")].filter(b => b.querySelector("button"));
+      const link = el("a", { href: got.url, target: "_blank", rel: "noopener", textContent: "Previous: " + about + ", " + today() });
+      log.replaceChildren(el("div", { className: "saved" }, link, el("br"), "Saved in your private GitHub: " + got.path), ...waitingPages);
+      return true;
     }
-    /** Downloads the conversation as a .md file, named by date and time. */
+    /**
+     * The Save button. The first save of a chat shows the file name first, so that it can be changed.
+     * @returns {void}
+     */
     function saveChat() {
-      const text = transcript();
-      if (!text) return show.note("There is nothing to save yet.");
-      const now = new Date(), two = n => String(n).padStart(2, "0");
-      const name = "chat-" + now.getFullYear() + "-" + two(now.getMonth() + 1) + "-" + two(now.getDate()) + "-" + two(now.getHours()) + two(now.getMinutes()) + ".md";
-      const url = URL.createObjectURL(new Blob(["# Make page chat\n\n" + text + "\n"], { type: "text/markdown" }));
-      el("a", { href: url, download: name }).click();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-      say("Saved " + name);
+      if (busy) return;
+      if (!unsaved().length) return void add("note", "There is nothing new to save.");
+      if (file) return void write();
+      let card = log.querySelector(":scope > .naming");
+      if (!card) {
+        const input = el("input", { type: "text", value: topic() + "-" + today() + "-log.md", autocomplete: "off" });
+        input.setAttribute("aria-label", "File name for this chat");
+        const ok = el("button", { type: "button", className: "btn", textContent: "Save to GitHub" });
+        ok.addEventListener("click", async () => { ok.disabled = true; if (!await write(input.value)) ok.disabled = false; });
+        card = add("note naming", "File name for this chat:", input, ok);
+      }
+      log.scrollTop = log.scrollHeight;
     }
-    /** Starts a new chat, if nothing is running. */
-    function startNew() {
+    /**
+     * New chat: what is not yet saved goes to this chat's file first, then a new file starts. If the save fails,
+     * nothing is cleared unless the owner says so.
+     * @returns {Promise<void>}
+     */
+    async function startNew() {
       if (busy) return;
       stopVoice();
+      if (!await write()) {
+        const anyway = el("button", { type: "button", className: "btn", textContent: "Start new chat without saving" });
+        anyway.addEventListener("click", () => { file = null; fresh(show); });
+        add("note", "The old chat is still here.", anyway);
+        return;
+      }
+      file = null;
       fresh(show);
     }
     /**

@@ -33,6 +33,7 @@
     ".tour-bar.pm:not(.side):not(.full):not(.mini){padding-top:20px}.tour-bar.pm.side:not(.full){padding-left:20px}" +
     // a window dragged low keeps only the conversation and the talk and send controls, so they stay in view
     ".tour-bar.pm.short>p,.pm.short>.pick,.pm.short>details,.pm.short>.limit-row,.pm.short .extras{display:none}.tour-bar.pm.short>.chat{min-height:0}.pm.short .log{min-height:40px}" +
+    ".pm .tour-head{touch-action:none;user-select:none}" +
     // full screen: only the conversation, in a column that is easy to read
     ".tour-bar.pm.full{top:0;right:0;bottom:0;left:0;width:auto;max-width:none;height:auto;max-height:none;margin:0;border-radius:0;border-width:0;z-index:2000;padding-inline:max(10px,calc((100% - 900px) / 2))}" +
     ".pm.full>p,.pm.full>details,.pm.full>.limit-row{display:none}.pm.full .log{font-size:17px}.pm.full .log>.model{max-width:100%}" +
@@ -41,7 +42,9 @@
     ".pm .limit-row{display:flex;align-items:center;gap:6px;min-height:40px;font-size:13px}.pm .limit-row input{display:inline-block;width:auto;margin:0;padding:4px 6px}.pm .limit-row input[type=checkbox]{width:22px;height:22px}.pm .limit-row input[type=number]{width:84px}.pm .limit-row .used{margin-left:auto;opacity:.7}" +
     ".pm summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:14px}" +
     ".pm .row{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}.pm .btn{min-height:44px}.pm .say{white-space:pre-line;font-size:13px;opacity:1}" +
-    ".tour-bar.pm>.chat{flex:1 1 0;min-height:250px}.pm [hidden]{display:none !important}.pm.mini{height:auto}.pm.mini>:not(.tour-head){display:none}" +
+    // a short screen (small phone, keyboard open): the privacy note and the text box give up their room, so Send stays in reach
+    "@media (max-height:680px){.tour-bar.pm:not(.full)>p{display:none}.pm .tools textarea{max-height:14vh}}" +
+    ".tour-bar.pm>.chat{flex:1 0 auto;min-height:250px}.pm [hidden]{display:none !important}.pm.mini{height:auto}.pm.mini>:not(.tour-head){display:none}" +
     "body.pm-on :is(#voicePageBtn,#voiceStatus,#qtFab){display:none !important}" });
   document.head.appendChild(style);
 
@@ -81,7 +84,7 @@
       return String((await res.json()).text || "");
     }
   };
-  const chat = window.PageChat.create({ send: chatSend, whisper, fresh: newChat, full: limitReached });
+  const chat = window.PageChat.create({ send: chatSend, whisper, fresh: newChat, full: limitReached, store: storeChat });
   // The word limit of one chat: at the limit nothing more is sent until a new chat is started.
   const LIMIT = "sketchpad_page_limit_v1", WORDS = "sketchpad_page_words_v1", DEFAULT_WORDS = 3000;
   let chatLength = 0; // words said by both sides since the last new chat
@@ -169,9 +172,16 @@
     box.classList.toggle("short", !!h && h < 520);
   }
   // Dragging the grip: sets the width beside the board, or the height at the bottom, and remembers it.
-  grip.addEventListener("pointerdown", down => {
+  /**
+   * Starts a resize from the grip or the title bar.
+   * @param {PointerEvent} down
+   */
+  function drag(down) {
+    const handle = down.currentTarget;
+    if (down.target.closest("button") || box.classList.contains("full") || box.classList.contains("mini")) return;
+    if (handle !== grip && box.classList.contains("side")) return; // beside the board only the edge changes the width
     down.preventDefault();
-    grip.setPointerCapture(down.pointerId);
+    handle.setPointerCapture(down.pointerId);
     const side = box.classList.contains("side"), bottom = box.getBoundingClientRect().bottom;
     let size = 0;
     /** Follows the finger or mouse while the grip is dragged. */
@@ -182,17 +192,19 @@
     };
     /** Ends the drag and remembers the size. */
     const up = () => {
-      grip.removeEventListener("pointermove", move);
-      grip.removeEventListener("pointerup", up);
-      grip.removeEventListener("pointercancel", up);
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.removeEventListener("pointercancel", up);
       if (size) try { localStorage.setItem(side ? WIDTH : HEIGHT, size); } catch (_) {}
       layout();
       window.dispatchEvent(new Event("resize")); // the board measures its new width
     };
-    grip.addEventListener("pointermove", move);
-    grip.addEventListener("pointerup", up);
-    grip.addEventListener("pointercancel", up);
-  });
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", up);
+  }
+  // the title bar is a much bigger target for a finger than the thin edge
+  for (const handle of [grip, box.querySelector(".tour-head")]) handle.addEventListener("pointerdown", drag);
 
   // ---------- Full screen: ⛶ to fill the screen, ⤡ to go back ----------
   /**
@@ -368,6 +380,20 @@
     }
     if (!folder.value) return "The folder list has not loaded. Check the GitHub connection.";
     return "";
+  }
+
+  /**
+   * Writes a chat into the chosen folder's chat-logs in the private GitHub data.
+   * @param {{name: string, path: ?string, content: string}} log path is set once this chat has its file
+   * @returns {Promise<{path: string, url: string}>} where it was saved
+   */
+  async function storeChat({ name, path, content }) {
+    if (!path && !folder.value) throw new Error("The folder list has not loaded. Check the GitHub connection.");
+    const res = await fetch("/api/chat-log", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ folder: folder.value, name, path, content }) });
+    const saved = await res.json().catch(() => ({}));
+    if (!saved.ok) throw new Error(saved.error || "GitHub answered " + res.status + ".");
+    return saved;
   }
 
   // Shows a draft with its "Create page" button. It stays in this browser until it is saved.

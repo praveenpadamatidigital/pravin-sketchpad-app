@@ -1411,6 +1411,23 @@
       return jsonResponse({ ok: true, files: sall.sort() });
     }
     // "Make page" (js/page-maker.js): a finished board and its note, saved as new files. Nothing is overwritten.
+    // Make page's chat logs: .md files in <folder>/chat-logs/ of the owner's private data repo, never in this app's repo.
+    // One chat is one file: the first save creates it (never over another), later saves of that chat append to it.
+    if (pathname === "/api/chat-log" && method === "POST") {
+      var cl = parseJson(await bodyOf(input, init)) || {};
+      var cfd = DOMAINS.find(function (f) { return f.folder === cl.folder; });
+      var mine = DOMAINS.some(function (f) { return cl.path && cl.path.indexOf(f.dir + "/chat-logs/") === 0 && /\/[a-z0-9-]+-log\.md$/.test(cl.path); });
+      if (typeof cl.content !== "string" || !(mine || (cfd && /^[a-z0-9-]{1,80}-log\.md$/.test(cl.name || "")))) return jsonResponse({ ok: false, error: "folder, name and content are required" }, 400);
+      var cpath = mine ? cl.path : cfd.dir + "/chat-logs/" + cl.name;
+      var cur = await ghGetFile(cpath, true);
+      if (!mine && cur.exists) { // another chat already has this name today
+        cpath = cpath.replace(/-log\.md$/, "-" + new Date().toTimeString().slice(0, 8).replace(/:/g, "") + "-log.md");
+        cur = await ghGetFile(cpath, true);
+      }
+      var text = !cur.exists ? cl.content : cur.text.endsWith(cl.content) ? cur.text : cur.text + "\n" + cl.content; // a repeat adds nothing
+      await ghPutFile(cpath, text, "Sketchpad: save chat " + cpath);
+      return jsonResponse({ ok: true, path: cpath, url: "https://github.com/" + cfg().repo + "/blob/" + cfg().branch + "/" + cpath });
+    }
     if (pathname === "/api/pages/import" && method === "POST") {
       patient++;
       try {
