@@ -6,19 +6,27 @@
 (function () {
   "use strict";
   const STEP = 100;            // ms between two looks at the loudness
-  const PAUSE = 1500;          // this much quiet after speech ends the phrase
+  const PAUSE = 2200;          // this much quiet after speech ends the phrase; time to think mid-sentence
   const WAIT = 20000;          // nobody said anything: give up
   const LONGEST = 45000;       // a phrase is cut here, also in a room that is never quiet
-  const QUIET = 0.015;         // loudness (RMS, 0 to 1) under this is never speech
+  const QUIET = 0.01;          // loudness (RMS, 0 to 1) under this never starts a phrase
+  const MEMORY = 4000;         // how far back the room noise is judged
+  const NOISY = 0.03;          // the room noise is never taken to be louder than this
 
   // Pure rule, tested in Node: feed it the loudness every STEP; it answers "wait", "speech", "end" or "nothing".
-  // The noise level of the room is followed quickly downwards and slowly upwards.
+  // The noise of the room is the quietest moment of the last few seconds. Speech always has such dips; an average
+  // would climb while someone talks and then take their own voice for silence.
   function detector() {
-    let time = 0, floor = null, loud = 0, spoke = false, silent = 0;
+    const recent = [];
+    let time = 0, loud = 0, spoke = false, silent = 0;
     return level => {
       time += STEP;
-      floor = floor === null ? Math.min(level, QUIET) : level < floor ? level : floor + (level - floor) * 0.01;
-      if (level > Math.max(QUIET, floor * 3)) { loud += STEP; silent = 0; if (loud >= 2 * STEP) spoke = true; }
+      recent.push(level);
+      if (recent.length > MEMORY / STEP) recent.shift();
+      // until enough has been heard, do not believe the room is noisy: the speaker may have started at once
+      const floor = Math.min(...recent, recent.length < MEMORY / STEP ? QUIET / 2 : NOISY);
+      // once someone is speaking, softer sounds still count, so a fading end of a sentence is not cut
+      if (level > Math.max(spoke ? QUIET * 0.6 : QUIET, floor * (spoke ? 2 : 3))) { loud += STEP; silent = 0; if (loud >= 2 * STEP) spoke = true; }
       else { loud = 0; silent += STEP; }
       if (spoke && (silent >= PAUSE || time >= LONGEST)) return "end";
       if (!spoke && time >= WAIT) return "nothing";
@@ -31,19 +39,20 @@
   let context = null;
   // Call from a tap: phones start sound processing only then.
   function unlock() {
-    if (!context) context = new (Context())();
-    if (context.state === "suspended") context.resume();
+    if (!context || context.state === "closed") context = new (Context())();
+    return context.state === "running" ? Promise.resolve() : context.resume(); // a call or a locked screen pauses it
   }
 
-  // Listens for one phrase. onSpeech() is called once when a voice is heard.
+  // Listens for one phrase. onReady() is called when the microphone is really recording, onSpeech() once when a voice is heard.
   // done resolves to the recording, or null when nothing was said or cancel() was called; it rejects without a microphone.
-  function phrase(onSpeech) {
-    let cancel = () => {}, cancelled = false;
+  // finish() stops now and keeps what was recorded, whether or not it sounded like speech.
+  function phrase(onSpeech, onReady) {
+    let cancel = () => {}, stop = () => {}, cancelled = false;
     const done = (async () => {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       const close = () => stream.getTracks().forEach(t => t.stop());
       if (cancelled) { close(); return null; } // stopped while the phone was asking
-      unlock();
+      await unlock().catch(() => {});
       const source = context.createMediaStreamSource(stream), analyser = context.createAnalyser();
       analyser.fftSize = 2048;
       source.connect(analyser);
@@ -51,14 +60,18 @@
       recorder.ondataavailable = e => parts.push(e.data);
       return new Promise(resolve => {
         const judge = detector();
-        let timer = null, told = false;
+        let timer = null, told = false, over = false;
         const finish = keep => {
+          if (over) return;
+          over = true;
           clearInterval(timer);
           recorder.onstop = () => { source.disconnect(); close(); resolve(keep ? new Blob(parts, { type: recorder.mimeType }) : null); };
           try { recorder.stop(); } catch (_) { recorder.onstop(); }
         };
         cancel = () => finish(false);
+        stop = () => finish(true);
         recorder.start();
+        onReady();
         timer = setInterval(() => {
           analyser.getFloatTimeDomainData(samples);
           const verdict = judge(Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length));
@@ -68,7 +81,7 @@
         }, STEP);
       });
     })();
-    return { done, cancel: () => { cancelled = true; cancel(); } };
+    return { done, cancel: () => { cancelled = true; cancel(); }, finish: () => { cancelled = true; stop(); } };
   }
 
   if (typeof module !== "undefined") module.exports = { detector };

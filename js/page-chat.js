@@ -74,7 +74,11 @@
       (function next(i) {
         if (mine !== reading) return;
         if (i >= parts.length) return done();
-        voices.speak(parts[i], { rate: 1, onend: () => next(i + 1), onerror: cut => { if (!cut) next(i + 1); } });
+        // some phones never report the end of a piece, which left Talk stuck on "Speaking": move on after a while
+        let moved = false;
+        const go = () => { if (moved || mine !== reading) return; moved = true; clearTimeout(timer); next(i + 1); };
+        const timer = setTimeout(() => { if (mine !== reading) return; voices.stop(); go(); }, parts[i].split(/\s+/).length * 840 + 6000);
+        voices.speak(parts[i], { rate: 1, onend: go, onerror: cut => { if (!cut) go(); } });
       })(0);
     }
     function showSound() { sound.textContent = aloud ? "🔊" : "🔇"; }
@@ -149,21 +153,44 @@
 
     function stopVoice(message) { mode = ""; speaking = false; dropRecording(); release(); hush(); showMode(); hint.textContent = message || ""; }
     const canHear = () => canRecord() && !!(window.VoiceEar && window.VoiceEar.supported());
-    // Talk through Whisper: record until the speaker pauses, turn it into text, send it.
+    // Talk through Whisper: record until the speaker pauses, turn it into text, send it. Tapping ⏹ instead ends Talk
+    // and puts the words in the box, to be checked before Send.
+    let kept = null; // the phrase the owner stopped by hand
+    const NOTHING = "I heard nothing. If you are on a voice call, end it first: it can hold the microphone.";
+    function stopAndKeep() {
+      kept = ear;
+      mode = "";
+      showMode();
+      hint.textContent = "Turning speech into text…";
+      kept.finish();
+    }
+    function heardNothing() { stopVoice(NOTHING); add("note", NOTHING); }
     async function hear() {
-      const mine = ear = window.VoiceEar.phrase(() => { if (ear === mine) hint.textContent = "I hear you. Pause when you finish."; });
+      const say = words => () => { if (ear === mine) hint.textContent = words; };
+      hint.textContent = "Starting the mic…"; // words said before it is ready would be lost
+      const mine = ear = window.VoiceEar.phrase(say("I hear you. Pause when you finish."), say("Listening. Pause to send, or tap ⏹ to check first."));
       let recording;
       try { recording = await mine.done; }
-      catch (_) { if (ear === mine) stopVoice("The microphone is blocked. Allow it in the browser's site settings."); return; }
-      if (ear !== mine) return; // stopped or interrupted
-      if (!recording) return stopVoice("I heard nothing, so I stopped listening. Tap ☁️ to talk again.");
+      catch (e) {
+        if (ear === mine) stopVoice(e.name === "NotAllowedError" ? "The microphone is blocked. Allow it in the browser's site settings." : "The microphone is busy or missing. End any call and try again.");
+        return;
+      }
+      if (ear !== mine) return; // closed or interrupted
+      if (!recording) return heardNothing();
       hint.textContent = "Turning speech into text…";
       let words;
       try { words = fixNames((await whisper.text(recording)).trim()); }
       catch (e) { if (ear === mine) stopVoice(e.message); return; }
       if (ear !== mine) return;
       // Whisper can write these for a cough or a passing noise; they are not worth a question to the model.
-      if (!words || /^(you|thank you|thanks for watching)?[.!\s]*$/i.test(words)) return listen();
+      const noise = !words || /^(you|thank you|thanks for watching)?[.!\s]*$/i.test(words);
+      if (kept === mine) {
+        if (noise) return heardNothing();
+        ear = null;
+        input.value = (input.value.trim() ? input.value.trim() + " " : "") + words;
+        return stopVoice("Check the words, then tap Send.");
+      }
+      if (noise) return listen();
       ear = null;
       hint.textContent = "Thinking…";
       input.value = words;
@@ -173,7 +200,7 @@
       speaking = false;
       showMode();
       release();
-      if (mode === "talk" && canHear()) { hint.textContent = "Listening. Just speak."; return hear(); }
+      if (mode === "talk" && canHear()) return hear();
       const r = recognition = new Recognition();
       let heard = "", problem = "";
       r.lang = "en-IN";
@@ -223,6 +250,7 @@
     });
     talk.addEventListener("click", () => {
       if (mode === "talk" && speaking) { hush(); hint.textContent = "Listening. Just speak."; listen(); } // ✋ interrupts the reading
+      else if (mode === "talk" && ear) stopAndKeep();
       else start("talk");
     });
 
@@ -269,7 +297,7 @@
       const sent = await send(typed, show);
       if (sent === false) { waiting = []; if (mode === "talk") stopVoice(); return; }
       if (mode === "talk") { speaking = true; showMode(); hint.textContent = "Speaking. Tap ✋ to interrupt."; }
-      read(() => { if (mode === "talk") { hint.textContent = "Listening. Just speak."; listen(); } });
+      read(() => setTimeout(() => { if (mode === "talk" && !ear && !recognition) listen(); }, 300)); // let the speaker fall silent
     }
     submitBtn.addEventListener("click", submit);
     input.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy) submit(); } });
