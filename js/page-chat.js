@@ -38,6 +38,10 @@
       // the "+" menu opens over the chat and closes again, so it takes no reading room
       ".pm .menu{position:absolute;left:0;right:0;bottom:calc(100% + 4px);z-index:3;overflow-y:auto;box-sizing:border-box;padding:8px;border-radius:14px;border:1px solid var(--border-strong);background:var(--bg-elevated);box-shadow:0 -6px 24px rgba(0,0,0,.45)}" +
       ".pm .menu .tools{display:flex;flex-wrap:wrap;gap:6px}.pm .menu .tools .btn{flex:1 1 30%;min-height:44px;padding:4px 8px;white-space:nowrap}.pm .menu .tools select{flex:1 1 100%}" +
+      ".pm .auto{display:flex;gap:6px;align-items:center;min-height:44px;font-size:13px;cursor:pointer;white-space:nowrap;touch-action:pan-y;user-select:none}" +
+      ".pm .auto input{appearance:none;-webkit-appearance:none;width:36px;height:20px;flex:none;margin:0;padding:0;border:0;border-radius:10px;background:#55607f;position:relative;cursor:pointer}" +
+      ".pm .auto input::after{content:'';position:absolute;top:2px;left:18px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}" +
+      ".pm .auto input:checked{background:#E07B10}.pm .auto input:checked::after{left:2px}" +
       ".pm .state{display:flex;gap:8px;align-items:center}.pm .dot{flex:none;width:14px;height:14px;border-radius:50%;display:none}" +
       ".pm .dot[data-state]{display:block;background:#E07B10}.pm .dot[data-state=listening]{background:#e5484d;animation:pm-pulse 1.2s infinite}" +
       ".pm .dot[data-state=hearing]{background:#3ecf5e}@keyframes pm-pulse{50%{opacity:.3}}" }));
