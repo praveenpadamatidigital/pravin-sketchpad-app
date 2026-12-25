@@ -39,7 +39,8 @@
             const page = await create();
             make.remove();
             after.replaceChildren("✅ Page created.", el("a", { href: "?page=" + encodeURIComponent(page.id), textContent: "Open “" + page.name + "”" }));
-          } catch (e) { make.disabled = false; after.textContent = e.message; }
+          } catch (e) { make.disabled = false; after.textContent = e.message + ". Your draft is kept: tap Create page again."; }
+          log.scrollTop = after.offsetTop + after.offsetHeight - log.offsetTop - log.clientHeight + 16; // the result must be seen
         });
         add("draft", summary, make, after);
         log.scrollTop = log.scrollHeight;
@@ -54,7 +55,7 @@
     button.addEventListener("click", submit);
     input.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!button.disabled) submit(); } });
 
-    return { element, lock: on => { button.disabled = on; } };
+    return { element, show, lock: on => { button.disabled = on; } };
   }
 
   window.PageChat = { create };

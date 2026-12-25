@@ -204,7 +204,9 @@ ${PAGE}
 ${END}
 For a plain question, or when you cannot tell what to draw, answer normally with no markers.
 Without material, write from your own knowledge and say only what you are sure of; this replaces the rules about using
-only given facts. No links. Every arrow has a label that says what is passed.`;
+only given facts. No links. Every arrow has a label that says what is passed.
+Messages are often voice typed, so a technical name may be misheard (for example "long graph" for LangGraph). Use the
+chosen folder and the other words to work out the real name, and say in your one sentence which name you used.`;
 
 function chatSystem(rules) {
   const shape = FORMAT.slice(FORMAT.indexOf("{"), FORMAT.indexOf("Rules:")) + FORMAT.slice(FORMAT.indexOf("Rules:"), FORMAT.indexOf("Drop greetings"));

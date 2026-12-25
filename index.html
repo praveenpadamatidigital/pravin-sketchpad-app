@@ -900,6 +900,18 @@
     return h;
   }
   var authFailed = false;
+  // While a new page is being saved, a request that gets no answer (weak phone network) is tried three times.
+  var patient = 0;
+  async function ghFetch(url, options, what) {
+    for (var attempt = 1; ; attempt++) {
+      try { return await nativeFetch(url, options); }
+      catch (e) {
+        if (!patient) throw e;
+        if (attempt === 3) throw new Error("No answer from GitHub while " + what + " (" + (e && e.message || e) + ")");
+        await new Promise(function (done) { setTimeout(done, attempt * 2000); });
+      }
+    }
+  }
   // listedSha (optional): the version shown in the folder listing. If we already hold it, no request is needed.
   async function ghGetFile(p, force, listedSha) {
     var now = Date.now(), c = fileCache[p];
@@ -907,7 +919,7 @@
     if (!force && c && now - c.at < FILE_TTL) return c;
     var hdr = {};
     if (c && c.etag) hdr["If-None-Match"] = c.etag;
-    var r = await nativeFetch(ghUrl(p) + "?ref=" + encodeURIComponent(cfg().branch) + "&t=" + (c ? "" : now), { headers: ghHeaders(hdr), cache: "no-store" });
+    var r = await ghFetch(ghUrl(p) + "?ref=" + encodeURIComponent(cfg().branch) + "&t=" + (c ? "" : now), { headers: ghHeaders(hdr), cache: "no-store" }, "reading " + p);
     if (r.status === 304 && c) { c.at = now; return c; }
     if (r.status === 404) { fileCache[p] = { exists: false, at: now }; return fileCache[p]; }
     if (r.status === 401 || r.status === 403) { authFailed = true; setGhBadge(); throw new Error("GitHub auth failed (HTTP " + r.status + ")"); }
@@ -925,7 +937,7 @@
     if (!force && c && ((treeSha && c.treeSha === treeSha) || now - c.at < LIST_TTL)) return c.names;
     var hdr = {};
     if (c && c.etag) hdr["If-None-Match"] = c.etag;
-    var r = await nativeFetch(ghUrl(dir) + "?ref=" + encodeURIComponent(cfg().branch), { headers: ghHeaders(hdr), cache: "no-store" });
+    var r = await ghFetch(ghUrl(dir) + "?ref=" + encodeURIComponent(cfg().branch), { headers: ghHeaders(hdr), cache: "no-store" }, "listing " + (dir || "the folders"));
     if (r.status === 304 && c) { c.at = now; c.treeSha = treeSha; return c.names; }
     if (r.status === 404) { listCache[dir] = { names: [], at: now }; return []; }
     if (r.status === 401 || r.status === 403) { authFailed = true; setGhBadge(); throw new Error("GitHub auth failed (HTTP " + r.status + ")"); }
@@ -949,10 +961,11 @@
     return serialize(p, async function () {
       for (var attempt = 0; attempt < 3; attempt++) {
         var cur = await ghGetFile(p, true);
-        if (cur.exists && cur.text === text) return cur.sha;
+        if (cur.exists && cur.text === text) { if (attempt) { delete listCache[p.split("/")[0]]; forgetCatalog(); } return cur.sha; }
         var body = { message: message || ("Sketchpad: update " + p), content: b64encode(text), branch: cfg().branch };
         if (cur.exists) body.sha = cur.sha;
-        var r = await nativeFetch(ghUrl(p), { method: "PUT", headers: ghHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body) });
+        // If a save arrived but its answer was lost, the repeat is refused and the next round finds the text already there.
+        var r = await ghFetch(ghUrl(p), { method: "PUT", headers: ghHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body) }, "saving " + p);
         if (r.ok) {
           var j = await r.json();
           fileCache[p] = { exists: true, text: text, sha: j.content && j.content.sha, etag: null, at: Date.now() };
@@ -1399,6 +1412,8 @@
     }
     // "Make page" (js/page-maker.js): a finished board and its note, saved as new files. Nothing is overwritten.
     if (pathname === "/api/pages/import" && method === "POST") {
+      patient++;
+      try {
       var ib = parseJson(await bodyOf(input, init)) || {};
       var ifd = DOMAINS.find(function (f) { return f.folder === ib.folder; });
       if (!ifd || !ib.page || !Array.isArray(ib.page.items) || typeof ib.md !== "string") return jsonResponse({ ok: false, error: "folder, page and md are required" }, 400);
@@ -1416,6 +1431,7 @@
       lastCatalog = icat.concat([ireg]);
       catalogCache = { pages: lastCatalog, at: Date.now() };
       return jsonResponse({ ok: true, id: iid, name: iname });
+      } finally { patient--; }
     }
     if (pathname === "/api/pages/create" && method === "POST") {
       var cb = parseJson(await bodyOf(input, init)) || {};

@@ -12,6 +12,7 @@
   if (!window.__sketchpadCloudMode || !anchor || !window.PageMakerCore || !window.PageChat || !window.AskAi || !window.FreeModels) return;
 
   const KEY = "sketchpad_ai_key_v1_", CHOICE = "sketchpad_page_model_v1", MOST = 3;
+  const DRAFT = "sketchpad_page_draft_v1"; // the last checked draft, kept here until it is saved
   // To add a service: one entry here. The key names are shared with Ask AI. The first entry is the default.
   const SERVICES = {
     groq: { name: "Groq", label: "Groq · GPT-OSS 120B (free)", url: "https://api.groq.com/openai/v1/chat/completions", model: "openai/gpt-oss-120b",
@@ -189,6 +190,17 @@
     return "";
   }
 
+  // Shows a draft with its "Create page" button. It stays in this browser until it is saved.
+  function offer(show, waiting) {
+    const d = waiting.draft, stored = JSON.stringify(waiting);
+    show.draft("Ready: " + d.title + "\nBoxes: " + d.boxes.map(b => b.name).join(", ") + "\nWritten by " + waiting.by + ". Not checked and no verified sources.",
+      async () => {
+        const page = await save(d, waiting.md, waiting.from, folder.value || waiting.folder);
+        if (localStorage.getItem(DRAFT) === stored) localStorage.removeItem(DRAFT);
+        return page;
+      });
+  }
+
   // One chat turn. A reply that holds a page is checked and sent back to be fixed if needed. It is saved, with no
   // copying, only when the owner taps "Create page".
   let rules = null;
@@ -198,6 +210,7 @@
     const missing = takeKey();
     if (missing) { show.note(missing); return false; }
     const core = window.PageMakerCore;
+    const chosen = folder.selectedOptions[0].textContent.replace("Folder: ", "");
     // Groq's free tier counts the reply room against its limit; chat replies are not forced to be JSON.
     const extra = provider() === "groq" ? { max_tokens: 4500, reasoning_effort: "low" } : service().extra;
     lock(true);
@@ -205,7 +218,7 @@
     show.you(typed);
     try {
       if (rules === null) rules = (await fetch("/api/guide").then(r => r.json()).catch(() => ({}))).content || "";
-      const messages = [{ role: "system", content: core.chatSystem(rules) }, ...history.slice(-4), { role: "user", content: typed.slice(0, 13000) }];
+      const messages = [{ role: "system", content: core.chatSystem(rules) }, ...history.slice(-4), { role: "user", content: "(Chosen folder: " + chosen + ")\n" + typed.slice(0, 13000) }];
       const asked = messages.length;
       for (let attempt = 1; ; attempt++) {
         status(attempt === 1 ? "Writing…" : "The page was not complete. Asking the model to fix it…");
@@ -215,9 +228,9 @@
         if (!got.problems.length) {
           const by = answeredBy;
           show.model(got.said);
-          show.draft("Ready: " + got.draft.title + "\nBoxes: " + got.draft.boxes.map(b => b.name).join(", ") +
-            "\nWritten by " + by + ". Not checked and no verified sources.",
-            () => save(got.draft, core.chatNote(got.draft, got.notes, by), "chat: " + typed.slice(0, 80), folder.value));
+          const waiting = { draft: got.draft, md: core.chatNote(got.draft, got.notes, by), from: "chat: " + typed.slice(0, 80), by, folder: folder.value };
+          try { localStorage.setItem(DRAFT, JSON.stringify(waiting)); } catch (_) {}
+          offer(show, waiting);
           history.push({ role: "user", content: typed.slice(0, 2000) }, { role: "assistant",
             content: "I drafted the page \"" + got.draft.title + "\" with these boxes: " + got.draft.boxes.map(b => b.name).join(", ") + "." });
           break;
@@ -232,6 +245,8 @@
     lock(false);
     return true;
   }
+
+  try { const left = JSON.parse(localStorage.getItem(DRAFT)); if (left) offer(chat.show, left); } catch (_) {}
 
   go.addEventListener("click", async () => {
     if (busy) return;
