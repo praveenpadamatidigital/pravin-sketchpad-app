@@ -1,7 +1,7 @@
 /*
  * page-chat.js
  * One job: the chat inside the "Make page" window, with the abilities of Ask AI: the conversation, "Create page",
- * voice (Speak to fill the box, through Whisper when it can; Talk for hands free), answers read aloud (js/voices.js) and attached files
+ * voice (Speak to fill the box and Talk for hands free, both through Whisper when they can), answers read aloud (js/voices.js) and attached files
  * (js/attach.js, shared with Ask AI). It only shows and listens. js/page-maker.js talks to the model.
  */
 (function () {
@@ -18,7 +18,7 @@
 
   // send(text, show) does one turn. It resolves to false when nothing was sent, so the typed text is kept.
   // whisper (optional): { ready(), text(recording) } turns a recording into words, far better with technical names
-  // than the browser's own recognition. The mic button uses it when ready; Talk always uses the browser.
+  // than the browser's own recognition. Mic and Talk use it when ready; Talk notices the pause with js/voice-ear.js.
   function create({ send, whisper }) {
     document.head.appendChild(el("style", { textContent:
       ".pm .log{flex:1 1 0;min-height:80px;overflow-y:auto;font-size:15px;line-height:1.45}.pm .log>div{white-space:pre-wrap;margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--bg-base);width:fit-content;max-width:92%}" +
@@ -100,7 +100,13 @@
       talk.setAttribute("aria-label", talk.title);
       talk.classList.toggle("on", mode === "talk");
     }
-    function release() { const r = recognition; recognition = null; if (r) try { r.abort(); } catch (_) {} }
+    let ear = null; // the phrase being listened for in a Whisper Talk
+    function release() {
+      const r = recognition, e = ear;
+      recognition = ear = null;
+      if (r) try { r.abort(); } catch (_) {}
+      if (e) e.cancel();
+    }
     // ---------- Speak with Whisper: record until the button is tapped again, then turn it into text ----------
     let recorder = null, limit = null;
     const canRecord = () => !!(whisper && whisper.ready() && window.MediaRecorder && navigator.mediaDevices);
@@ -142,10 +148,32 @@
     }
 
     function stopVoice(message) { mode = ""; speaking = false; dropRecording(); release(); hush(); showMode(); hint.textContent = message || ""; }
+    const canHear = () => canRecord() && !!(window.VoiceEar && window.VoiceEar.supported());
+    // Talk through Whisper: record until the speaker pauses, turn it into text, send it.
+    async function hear() {
+      const mine = ear = window.VoiceEar.phrase(() => { if (ear === mine) hint.textContent = "I hear you. Pause when you finish."; });
+      let recording;
+      try { recording = await mine.done; }
+      catch (_) { if (ear === mine) stopVoice("The microphone is blocked. Allow it in the browser's site settings."); return; }
+      if (ear !== mine) return; // stopped or interrupted
+      if (!recording) return stopVoice("I heard nothing, so I stopped listening. Tap ☁️ to talk again.");
+      hint.textContent = "Turning speech into text…";
+      let words;
+      try { words = fixNames((await whisper.text(recording)).trim()); }
+      catch (e) { if (ear === mine) stopVoice(e.message); return; }
+      if (ear !== mine) return;
+      // Whisper can write these for a cough or a passing noise; they are not worth a question to the model.
+      if (!words || /^(you|thank you|thanks for watching)?[.!\s]*$/i.test(words)) return listen();
+      ear = null;
+      hint.textContent = "Thinking…";
+      input.value = words;
+      submit();
+    }
     function listen() {
       speaking = false;
       showMode();
       release();
+      if (mode === "talk" && canHear()) { hint.textContent = "Listening. Just speak."; return hear(); }
       const r = recognition = new Recognition();
       let heard = "", problem = "";
       r.lang = "en-IN";
@@ -178,10 +206,11 @@
     }
     function start(wanted) {
       if (mode === wanted) return stopVoice();
-      if (!Recognition) { hint.textContent = "This browser cannot turn speech into text. Use Chrome."; return; }
+      if (!Recognition && !(wanted === "talk" && canHear())) { hint.textContent = "This browser cannot turn speech into text. Use Chrome."; return; }
       if (busy) return;
       stopVoice();
       if (voices && wanted === "talk") voices.unlock();
+      if (wanted === "talk" && canHear()) window.VoiceEar.unlock();
       mode = wanted;
       showMode();
       hint.textContent = wanted === "talk" ? "Listening. Just speak." : "Listening…";

@@ -40,3 +40,17 @@ assert.deepStrictEqual(F.pick([{ id: "b/two:free", name: "B Two (free)" }, { id:
   { id: "c/pic:free", name: "Pic", architecture: { output_modalities: ["image"] } }, { id: "a/one:free", name: "A One (free)" }]),
   [["a/one:free", "A One"], ["b/two:free", "B Two"]]);
 console.log("page-maker ok");
+
+// ---------- Talk: when has the speaker finished? (js/voice-ear.js) ----------
+{
+  const { detector } = require("../js/voice-ear.js");
+  const run = levels => { const judge = detector(); let v = "wait", t = 0; for (const l of levels) { v = judge(l); t += 100; if (v === "end" || v === "nothing") break; } return [v, t]; };
+  const of = (level, ms) => Array(ms / 100).fill(level);
+  assert.deepStrictEqual(run([...of(0.002, 1000), ...of(0.1, 2000), ...of(0.002, 3000)]), ["end", 4500], "ends 1.5 s after the speech");
+  assert.deepStrictEqual(run([...of(0.002, 500), ...of(0.1, 1000), ...of(0.002, 1000), ...of(0.1, 1000), ...of(0.002, 2000)]), ["end", 5000], "a short pause does not end it");
+  assert.deepStrictEqual(run(of(0.002, 25000)), ["nothing", 20000], "silence is given up");
+  assert.strictEqual(run([...of(0.002, 500), 0.2, ...of(0.002, 21000)])[0], "nothing", "one click is not speech");
+  assert.strictEqual(run([...of(0.1, 2000), ...of(0.004, 2000)])[0], "end", "speaking at once is heard");
+  assert.strictEqual(run(of(0.1, 50000))[0], "end", "a room that is never quiet is cut off");
+  console.log("voice-ear ok");
+}
