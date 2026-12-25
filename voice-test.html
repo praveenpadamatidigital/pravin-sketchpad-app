@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice test: live words</title>
+<style>
+  html,body{height:100%}
+  body{font:16px/1.4 system-ui,sans-serif;background:#0b1020;color:#e8eefc;margin:0 auto;max-width:640px;display:flex;flex-direction:column;height:100dvh;padding:10px;box-sizing:border-box;gap:8px}
+  button,select,textarea{font:inherit;box-sizing:border-box;border-radius:10px;border:1px solid #3a466b;background:#162038;color:inherit;padding:8px}
+  button{min-height:52px;font-weight:700}button.on{background:#E07B10;color:#111}
+  header small{color:#9fb0d8}
+  #results{flex:1;min-height:0;overflow-y:auto}
+  #results .you{margin:6px 0 2px auto;width:fit-content;max-width:92%;background:#E07B10;color:#111;border-radius:12px;padding:8px 10px}
+  #results small{display:block;color:#9fb0d8;white-space:pre-wrap;text-align:right}
+  #say{display:flex;gap:10px;align-items:center;font-weight:700;margin:0;min-height:24px}
+  #dot{flex:none;width:16px;height:16px;border-radius:50%;background:#55607f}
+  #dot.listening{background:#e5484d;animation:pulse 1.2s infinite}#dot.hearing{background:#3ecf5e}#dot.working{background:#E07B10}
+  @keyframes pulse{50%{opacity:.3}}
+  textarea{font-size:18px;width:100%;flex:none;border:2px solid #E07B10;min-height:84px;max-height:50vh;resize:none}
+  .row{display:flex;gap:8px}#go{min-width:64px;font-size:22px;border-color:#E07B10}
+  .switch{flex:1;display:flex}.switch button{flex:1;border-radius:0;padding:4px;font-size:14px}.switch button:first-child{border-radius:10px 0 0 10px}.switch button:last-child{border-radius:0 10px 10px 0}
+  #send{min-width:84px}
+</style>
+</head>
+<body>
+<header>
+  <small>Voice test only. Nothing goes to the AI chat and the whiteboard is not changed. End any voice call first.</small>
+  <select id="way" aria-label="What to test" style="width:100%;margin-top:6px">
+    <option value="both">Test 1: live words, then Whisper corrects them</option>
+    <option value="live">Test 2: live words only (phone)</option>
+    <option value="whisper">Test 3: Whisper only</option>
+  </select>
+</header>
+<div id="results" aria-live="polite"></div>
+<p id="say" aria-live="polite"><span id="dot"></span><span id="words">Tap ☁️ and speak.</span></p>
+<textarea id="box" rows="3" placeholder="Your words appear here. Tap inside to hold and correct."></textarea>
+<div class="row">
+  <button id="go" aria-label="Start listening">☁️</button>
+  <div class="switch" role="group" aria-label="How to send"><button id="modeAuto">Auto-send</button><button id="modeReview">Review</button></div>
+  <button id="send">Send ➤</button>
+</div>
+<script src="js/voice-ear.js"></script>
+<script>
+(function () {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const way = $("way"), go = $("go"), sendButton = $("send"), box = $("box"), results = $("results"), dot = $("dot");
+  const PAUSE = 5000, LONG = 600000; // Auto sends after this much quiet; a recording is cut after ten minutes
+  // Sounds that are not a message.
+  const FILLER = /^((m+h*m*|u+h+|u+m+|h+m+|e+r+m*|a+h+|you|thank you|thanks for watching)\b[\s.,!?…-]*)*[\s.,!?…-]*$/i;
+  const say = (words, state) => { $("words").textContent = words; dot.className = state || ""; };
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const key = () => { try { return localStorage.getItem("sketchpad_ai_key_v1_groq") || ""; } catch (_) { return ""; } };
+  const usesLive = () => way.value !== "whisper", usesWhisper = () => way.value !== "live";
+  let phrase = null, mode = "auto"; // the phrase being heard
+  function choose(wanted) {
+    mode = wanted;
+    try { localStorage.setItem("voice_test_mode", mode); } catch (_) {} // the last choice is remembered
+    for (const [id, m] of [["modeAuto", "auto"], ["modeReview", "review"]]) { $(id).classList.toggle("on", m === mode); $(id).setAttribute("aria-pressed", m === mode); }
+  }
+  $("modeAuto").addEventListener("click", () => choose("auto"));
+  $("modeReview").addEventListener("click", () => choose("review"));
+  let last = "auto";
+  try { last = localStorage.getItem("voice_test_mode") === "review" ? "review" : "auto"; } catch (_) {}
+  choose(last);
+
+  // One phrase: what came before in the box, what each side heard, and whether the owner took hold of it.
+  function listen() {
+    const p = phrase = { auto: mode === "auto", before: box.value.trim(), live: "", said: [], whisper: "", held: false, problem: [], ear: null, recognition: null, quiet: null, over: false };
+    go.textContent = "⏹"; go.classList.add("on"); way.disabled = true;
+    say("Starting the mic…", "working");
+    if (usesWhisper()) {
+      const ready = () => { if (phrase !== p || p.over) return; say(listening(p), "listening"); if (usesLive()) preview(p); };
+      const tick = (quiet, spoke) => {
+        if (phrase !== p || p.over) return;
+        if (!spoke) return say(listening(p), "listening");
+        if (quiet < 700) return say("Hearing you…", "hearing");
+        say(p.auto ? "Pause… sends in " + Math.max(1, Math.ceil((PAUSE - quiet) / 1000)) + ". Tap the box to hold." : listening(p), "listening");
+      };
+      p.ear = window.VoiceEar.phrase(() => {}, ready, { pause: p.auto ? PAUSE : LONG, longest: LONG, wait: p.auto ? 30000 : LONG, tick });
+      p.ear.done.then(recording => end(p, recording), e => { p.problem.push("recording: " + e.name); end(p, null); });
+    }
+    else preview(p);
+  }
+  const listening = p => p.auto ? "Listening. Pause 5 seconds to send." : "Listening. Pauses are fine. Tap ⏹ when you finish.";
+  // the one text area grows with what is in it
+  const grow = () => { box.style.height = "auto"; box.style.height = box.scrollHeight + 4 + "px"; box.scrollTop = box.scrollHeight; };
+  function show(p, words) { if (!p.edited) box.value = [p.before, words].filter(Boolean).join(" "); grow(); }
+
+  // The phone's recognition: one utterance at a time (Chrome on Android repeats words when one is left running).
+  function preview(p) {
+    const r = p.recognition = new Recognition();
+    let got = "";
+    r.lang = "en-IN";
+    r.interimResults = true;
+    r.onresult = e => {
+      if (phrase !== p) return;
+      const result = e.results[e.results.length - 1], words = result[0].transcript.trim();
+      if (result.isFinal) { if (!got) { got = words; p.said.push(words); } p.live = p.said.join(" "); }
+      else if (!got) p.live = p.said.concat(words).join(" ");
+      show(p, p.live);
+      if (!usesWhisper()) { say("Hearing you…", "hearing"); clearTimeout(p.quiet); if (p.auto) p.quiet = setTimeout(() => end(p, null), PAUSE); }
+    };
+    r.onerror = e => { if (e.error !== "no-speech" && e.error !== "aborted") p.problem.push("live: " + e.error); };
+    r.onend = () => { if (p.recognition === r && !p.over && !p.problem.length) preview(p); };
+    try { r.start(); if (!usesWhisper() && !p.live) say(listening(p), "listening"); } catch (e) { p.problem.push("live: " + e.message); }
+  }
+
+  async function transcribe(recording) {
+    const form = new FormData();
+    form.append("file", recording, "speech." + (/mp4/.test(recording.type) ? "mp4" : "webm"));
+    form.append("model", "whisper-large-v3-turbo");
+    form.append("language", "en");
+    form.append("prompt", "Technical study topics: LangGraph, LangChain, nodes, edges, state, RAG, agentic AI, FastAPI, embeddings.");
+    const res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", { method: "POST", headers: { Authorization: "Bearer " + key() }, body: form });
+    if (!res.ok) throw new Error("Groq answered " + res.status);
+    return String((await res.json()).text || "").trim();
+  }
+
+  // The phrase is over (a pause, or Stop): get the final words, then send or wait.
+  async function end(p, recording) {
+    if (phrase !== p || p.over) return;
+    p.over = true;
+    clearTimeout(p.quiet);
+    if (p.recognition) try { p.recognition.stop(); } catch (_) {}
+    if (recording) {
+      say("Whisper is writing the final words…", "working");
+      try { p.whisper = await transcribe(recording); } catch (e) { p.problem.push(e.message); }
+      if (phrase !== p) return;
+      if (p.whisper) show(p, p.whisper);
+    }
+    go.textContent = "☁️"; go.classList.remove("on"); way.disabled = false;
+    const heard = p.whisper || p.live;
+    if (FILLER.test(heard)) {
+      if (!p.edited) box.value = p.before;
+      record(p, "(not sent: " + (heard || "silence") + ")"); phrase = null;
+      if (heard && p.auto && !p.stopped && !p.held) return listen(); // only a filler sound: keep listening
+      return say("I heard no words." + (p.problem.length ? " " + p.problem.join("; ") : ""));
+    }
+    if (p.stopped || p.held || !p.auto) return say("Read it through, correct it if needed, then tap Send.");
+    send(true);
+  }
+
+  // What was sent, as a chat message, with what each side heard under it, to judge them.
+  function record(p, sent) {
+    const message = document.createElement("div"), mine = document.createElement("div"), heard = document.createElement("small");
+    mine.className = "you";
+    mine.textContent = sent;
+    heard.textContent = "Live: " + (usesLive() ? p.live || "nothing" : "not used") + "\nWhisper: " + (usesWhisper() ? p.whisper || "nothing" : "not used") + (p.problem.length ? "\nProblem: " + p.problem.join("; ") : "");
+    message.append(mine, heard);
+    results.append(message);
+    results.scrollTop = results.scrollHeight;
+  }
+
+  function send(listenAgain) {
+    const words = box.value.trim(), p = phrase;
+    if (!words) return;
+    if (p && !p.over) { p.held = true; p.ear ? p.ear.finish() : end(p, null); return; } // Send while still speaking: finish first
+    if (p) record(p, words);
+    box.value = ""; grow(); phrase = null; box.blur();
+    if (listenAgain) listen(); else say("Sent. Tap ☁️ to speak again.");
+  }
+
+  // Touching the box holds the words: nothing is sent until Send.
+  box.addEventListener("focus", () => {
+    if (!phrase) return;
+    phrase.held = true;
+    say("Held. Correct the words, then tap Send.");
+    if (!phrase.over) phrase.ear ? phrase.ear.finish() : end(phrase, null);
+  });
+  box.addEventListener("input", () => { if (phrase) phrase.edited = true; grow(); });
+  sendButton.addEventListener("click", () => send(!!phrase && phrase.auto && !phrase.stopped));
+  go.addEventListener("click", () => {
+    if (phrase && !phrase.over) { phrase.stopped = true; phrase.ear ? phrase.ear.finish() : end(phrase, null); return; }
+    if (usesLive() && !Recognition) { say("This browser has no live recognition. Use Chrome."); return; }
+    if (usesWhisper() && !key()) { say("No Groq key in this browser. Save it in Make page first."); return; }
+    if (usesWhisper()) window.VoiceEar.unlock();
+    listen();
+  });
+})();
+</script>
+</body>
+</html>
