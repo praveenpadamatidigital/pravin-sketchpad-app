@@ -670,6 +670,7 @@
         <button type="button" class="ctx-btn" id="ctxEditDone">Done</button>
       </div>
       <div class="ctx-row wrap" id="ctxActions">
+        <button type="button" class="ctx-btn" id="ctxOpenBtn" title="Open the page linked to this item" style="display:none;border-color:var(--accent);color:var(--accent)">&#8599; Open page</button>
         <button type="button" class="ctx-btn" id="ctxDetailBtn" title="Open focused Detail Window">&#128269; Detail</button>
         <button type="button" class="ctx-btn" id="ctxEditBtn">Edit</button>
         <button type="button" class="ctx-btn" id="ctxNotesBtn" title="Write multi-paragraph hover notes">Notes</button>
@@ -4330,6 +4331,9 @@
     ctxMenu.classList.toggle("visible", show);
     if (!show) return;
     ctxEditBtn.style.display = isEditable(sel) ? "" : "none";
+    const openBtn = document.getElementById("ctxOpenBtn"); // only for an item with a linked page (js/box-links.js)
+    openBtn.style.display = sel.link ? "" : "none";
+    openBtn.dataset.page = sel.link || "";
     ctxEditBtn.textContent = "T Edit";
     const shapeRow = document.getElementById("ctxShapeRow");
     const lineRow = document.getElementById("ctxLineRow");
@@ -6827,5 +6831,6 @@
 <script src="js/page-maker.js"></script>
 <script src="js/voices.js"></script>
 <script src="js/tour.js"></script>
+<script src="js/box-links.js"></script>
 </body>
 </html>
