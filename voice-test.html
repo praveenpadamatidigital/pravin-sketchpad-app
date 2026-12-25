@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice test: live words</title>
+<style>
+  body{font:16px/1.45 system-ui,sans-serif;background:#0b1020;color:#e8eefc;margin:0;padding:14px;max-width:640px}
+  h1{font-size:19px;margin:0 0 6px}p{margin:8px 0}
+  button,select,textarea{font:inherit;width:100%;box-sizing:border-box;border-radius:10px;border:1px solid #3a466b;background:#162038;color:inherit;padding:10px;margin:6px 0}
+  button{min-height:52px;font-weight:700}button.on{background:#E07B10;color:#111}
+  .box{border:1px solid #3a466b;border-radius:10px;padding:10px;min-height:48px;white-space:pre-wrap}
+  small{color:#9fb0d8}textarea{font-size:19px;min-height:38vh;border:2px solid #E07B10}
+  label{display:flex;gap:10px;align-items:center;min-height:44px}input[type=checkbox]{width:22px;height:22px}
+  .row{display:flex;gap:8px}.row button{flex:1}
+</style>
+</head>
+<body>
+<h1>Voice test: words as you speak</h1>
+<p><small>A test page only. The whiteboard is not changed and nothing goes to the AI chat: "Send" only adds your words to the list below. End any voice call first.</small></p>
+<select id="way">
+  <option value="both">1. Live words, then Whisper corrects them</option>
+  <option value="live">2. Live words only (phone)</option>
+  <option value="whisper">3. Whisper only</option>
+</select>
+<p id="say" aria-live="polite">Tap Start, speak, then pause.</p>
+<textarea id="box" placeholder="Your words appear here. Tap inside to hold them and correct."></textarea>
+<label><input type="checkbox" id="auto" checked> Send by itself after a pause</label>
+<div class="row"><button id="go">🎤 Start</button><button id="send">Send ➤</button></div>
+<p><b>Sent, with what each one heard</b></p>
+<div class="box" id="results"></div>
+<script src="js/voice-ear.js"></script>
+<script>
+(function () {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const way = $("way"), go = $("go"), sendButton = $("send"), say = $("say"), box = $("box"), auto = $("auto"), results = $("results");
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const key = () => { try { return localStorage.getItem("sketchpad_ai_key_v1_groq") || ""; } catch (_) { return ""; } };
+  const usesLive = () => way.value !== "whisper", usesWhisper = () => way.value !== "live";
+  let phrase = null, countdown = null; // the phrase being heard, and the wait before it is sent by itself
+
+  // One phrase: what came before in the box, what each side heard, and whether the owner took hold of it.
+  function listen() {
+    clearInterval(countdown);
+    const p = phrase = { before: box.value.trim(), live: "", said: [], whisper: "", held: false, problem: [], ear: null, recognition: null, quiet: null, over: false };
+    go.textContent = "⏹ Stop"; go.classList.add("on"); way.disabled = true;
+    say.textContent = "Starting the mic…";
+    if (usesWhisper()) {
+      const ready = () => { if (phrase === p) say.textContent = "Speak now. Pause when you finish."; };
+      p.ear = window.VoiceEar.phrase(() => {}, ready);
+      p.ear.done.then(recording => end(p, recording), e => { p.problem.push("recording: " + e.name); end(p, null); });
+    }
+    if (usesLive()) preview(p);
+  }
+  function show(p, words) { if (!p.held) box.value = [p.before, words].filter(Boolean).join(" "); box.scrollTop = box.scrollHeight; }
+
+  // The phone's recognition: one utterance at a time (Chrome on Android repeats words when one is left running).
+  function preview(p) {
+    const r = p.recognition = new Recognition();
+    let got = "";
+    r.lang = "en-IN";
+    r.interimResults = true;
+    r.onresult = e => {
+      if (phrase !== p) return;
+      const result = e.results[e.results.length - 1], words = result[0].transcript.trim();
+      if (result.isFinal) { if (!got) { got = words; p.said.push(words); } p.live = p.said.join(" "); }
+      else if (!got) p.live = p.said.concat(words).join(" ");
+      show(p, p.live);
+      if (!usesWhisper()) { say.textContent = "Listening. Pause when you finish."; clearTimeout(p.quiet); p.quiet = setTimeout(() => end(p, null), 2200); }
+    };
+    r.onerror = e => { if (e.error !== "no-speech" && e.error !== "aborted") p.problem.push("live: " + e.error); };
+    r.onend = () => { if (p.recognition === r && !p.over && !p.problem.length) preview(p); };
+    try { r.start(); if (!usesWhisper()) say.textContent = "Speak now. Pause when you finish."; } catch (e) { p.problem.push("live: " + e.message); }
+  }
+
+  async function transcribe(recording) {
+    const form = new FormData();
+    form.append("file", recording, "speech." + (/mp4/.test(recording.type) ? "mp4" : "webm"));
+    form.append("model", "whisper-large-v3-turbo");
+    form.append("language", "en");
+    form.append("prompt", "Technical study topics: LangGraph, LangChain, nodes, edges, state, RAG, agentic AI, FastAPI, embeddings.");
+    const res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", { method: "POST", headers: { Authorization: "Bearer " + key() }, body: form });
+    if (!res.ok) throw new Error("Groq answered " + res.status);
+    return String((await res.json()).text || "").trim();
+  }
+
+  // The phrase is over (a pause, or Stop): get the final words, then send or wait.
+  async function end(p, recording) {
+    if (phrase !== p || p.over) return;
+    p.over = true;
+    clearTimeout(p.quiet);
+    if (p.recognition) try { p.recognition.stop(); } catch (_) {}
+    if (recording) {
+      say.textContent = "Whisper is writing the final words…";
+      try { p.whisper = await transcribe(recording); } catch (e) { p.problem.push(e.message); }
+      if (phrase !== p) return;
+      if (p.whisper) show(p, p.whisper);
+    }
+    go.textContent = "🎤 Start"; go.classList.remove("on"); way.disabled = false;
+    const heard = p.whisper || p.live;
+    if (!heard) { record(p, "nothing"); phrase = null; say.textContent = "I heard nothing." + (p.problem.length ? " " + p.problem.join("; ") : ""); return; }
+    if (p.stopped || p.held || !auto.checked) { say.textContent = "Check the words, correct them if needed, then tap Send."; return; }
+    let left = 3;
+    const tick = () => { say.textContent = "Sending in " + left + "… tap the box to hold."; };
+    tick();
+    countdown = setInterval(() => { if (--left > 0) return tick(); send(true); }, 1000);
+  }
+
+  function record(p, sent) {
+    const line = document.createElement("p");
+    line.textContent = "Sent: " + sent + "\nLive: " + (usesLive() ? p.live || "nothing" : "not used") + "\nWhisper: " + (usesWhisper() ? p.whisper || "nothing" : "not used") + (p.problem.length ? "\nProblem: " + p.problem.join("; ") : "");
+    results.prepend(line);
+  }
+
+  function send(listenAgain) {
+    clearInterval(countdown);
+    const words = box.value.trim(), p = phrase;
+    if (!words) return;
+    if (p && !p.over) { p.held = true; p.ear ? p.ear.finish() : end(p, null); return; } // Send while still speaking: finish first
+    if (p) record(p, words);
+    box.value = ""; phrase = null; box.blur();
+    if (listenAgain) listen(); else say.textContent = "Sent.";
+  }
+
+  // Touching the box holds the words: nothing is sent until Send.
+  box.addEventListener("focus", () => {
+    clearInterval(countdown);
+    if (!phrase) return;
+    phrase.held = true;
+    say.textContent = "Held. Correct the words, then tap Send.";
+    if (!phrase.over) phrase.ear ? phrase.ear.finish() : end(phrase, null);
+  });
+  sendButton.addEventListener("click", () => send(!!phrase && !phrase.stopped && auto.checked));
+  go.addEventListener("click", () => {
+    if (phrase && !phrase.over) { phrase.stopped = true; phrase.ear ? phrase.ear.finish() : end(phrase, null); return; }
+    if (usesLive() && !Recognition) { say.textContent = "This browser has no live recognition. Use Chrome."; return; }
+    if (usesWhisper() && !key()) { say.textContent = "No Groq key in this browser. Save it in Make page first."; return; }
+    if (usesWhisper()) window.VoiceEar.unlock();
+    listen();
+  });
+})();
+</script>
+</body>
+</html>
