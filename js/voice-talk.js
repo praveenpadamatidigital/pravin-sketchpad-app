@@ -11,30 +11,53 @@
   const WAIT = 30000;     // Auto-send: nobody said anything, give up
   // Sounds that are not a message (Whisper also writes "you" or "thank you" for a cough or a passing noise).
   const FILLER = /^((m+h*m*|u+h+|u+m+|h+m+|e+r+m*|a+h+|you|thank you|thanks for watching)\b[\s.,!?…-]*)*[\s.,!?…-]*$/i;
+  /**
+   * @param {string} words what was heard
+   * @returns {boolean} true when it is only a filler sound such as "Mm" or a cough, not a message
+   */
   const isFiller = words => FILLER.test(String(words || ""));
   const BUSY_MIC = "The microphone is busy or missing. End any call and try again.";
   const BLOCKED = "The microphone is blocked. Allow it in the browser's site settings.";
 
-  // box: the textarea. whisper: { ready(), text(recording) } or nothing. auto: a pause ends the message.
-  // fix(words) corrects names. say(words, state) reports; state is "listening", "hearing" or "working".
-  // done({ words, filler, held, stopped, problem }) is called once, unless cancel() was called first.
+  /**
+   * Takes one spoken message into the text box. It never sends.
+   * @param {object} options
+   * @param {HTMLTextAreaElement} options.box where the words appear
+   * @param {{ready: function(): boolean, text: function(Blob): Promise<string>}} [options.whisper] speech to text by recording
+   * @param {boolean} options.auto true: a 5 second pause ends the message; false: only the owner ends it
+   * @param {function(string): string} options.fix corrects technical names
+   * @param {function(string, string=): void} options.say status words and the dot's state: listening, hearing or working
+   * @param {function({words: string, filler: boolean, held: boolean, stopped: boolean, problem: string}): void} options.done
+   *   called once with the result, unless cancel() was called first
+   * @returns {{finish: Function, stop: Function, hold: Function, edit: Function, over: function(): boolean, cancel: Function}}
+   */
   function phrase({ box, whisper, auto, fix, say, done }) {
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     const useWhisper = !!(whisper && whisper.ready() && window.VoiceEar && window.VoiceEar.supported());
     const before = box.value.trim(), said = [];
     let live = "", held = false, stopped = false, edited = false, over = false, cancelled = false;
     let ear = null, recognition = null, quiet = null, problem = "";
+    /** @returns {string} the hint shown while listening */
     const waiting = () => auto ? "Listening. Pause 5 seconds to send." : "Listening. Pauses are fine. Tap ⏹ when you finish.";
-    // Writes the words after what was already in the box.
+    /**
+     * Writes the words after what was already in the box, unless the owner has edited it.
+     * @param {string} words
+     */
     function show(words) {
       if (edited) return; // the owner's own corrections are never overwritten
       box.value = [before, words].filter(Boolean).join(" ");
       box.dispatchEvent(new Event("input", { bubbles: false }));
     }
-    // With no recording, the pause is counted from the last words the phone reported.
+    /**
+     * Used when there is no recording: ends the message this long after the last words the phone reported.
+     * @param {number} ms
+     */
     function countQuiet(ms) { clearTimeout(quiet); if (auto) quiet = setTimeout(() => end(null), ms); }
 
-    // One utterance at a time: Chrome on Android repeats words when one recognition is left running.
+    /**
+     * Shows words while they are spoken, using the phone's recognition. One utterance at a time, then it starts
+     * again: Chrome on Android repeats words when one recognition is left running.
+     */
     function preview() {
       if (!Recognition) return;
       const r = recognition = new Recognition();
@@ -60,7 +83,10 @@
       try { r.start(); } catch (_) { if (!useWhisper) { problem = "Could not start the microphone. Try again."; end(null); } }
     }
 
-    // The message is over (pause, ⏹ or a hold): get Whisper's words, then report once to the caller.
+    /**
+     * The message is over: gets Whisper's words and reports to done().
+     * @param {Blob|null} recording the sound, or null when there is none
+     */
     async function end(recording) {
       if (over) return;
       over = true;
@@ -77,13 +103,19 @@
       done({ words: filler ? "" : heard, filler: filler && !!heard, held, stopped, problem });
     }
 
-    // Stop listening now; the recording, if any, still goes to Whisper.
+    /** Stops listening now. A recording still goes to Whisper. */
     function finish() { if (over) return; if (ear) ear.finish(); else end(null); }
 
     // Start: record for Whisper when we can, otherwise use the phone's recognition alone.
     say("Starting the mic…", "working"); // words said before it is ready would be lost
     if (useWhisper) {
+      /** The microphone is recording: shows the hint and starts the live words. */
       const ready = () => { if (over || cancelled) return; say(waiting(), "listening"); preview(); };
+      /**
+       * Updates the listening indicator.
+       * @param {number} ms quiet so far
+       * @param {boolean} spoke whether a voice was heard
+       */
       const tick = (ms, spoke) => {
         if (over || cancelled) return;
         if (!spoke) return say(waiting(), "listening");
@@ -102,7 +134,9 @@
       stop: () => { stopped = true; finish(); },     // ⏹: the owner ends hands free
       hold: () => { held = true; finish(); },        // the owner touched the box or Send: nothing goes by itself
       edit: () => { edited = true; },
+      /** @returns {boolean} true once the message is over */
       over: () => over,
+      /** Drops the message: nothing is reported and the microphone is released. */
       cancel: () => {
         cancelled = over = true;
         clearTimeout(quiet);

@@ -38,7 +38,11 @@
     log.setAttribute("aria-live", "polite");
     const progress = el("p", { className: "say" });
     const dot = el("span", { className: "dot" }), hint = el("span", {}), state = el("p", { className: "say state" }, dot, hint);
-    // the one status line, with a dot that shows whether it is listening
+    /**
+     * Writes the status line.
+     * @param {string} words
+     * @param {string} [kind] dot state: listening, hearing or working
+     */
     const say = (words, kind) => { hint.textContent = words || ""; if (kind) dot.dataset.state = kind; else delete dot.dataset.state; };
     const input = el("textarea", { rows: 2, placeholder: "Type or speak a topic", enterKeyHint: "send" });
     // The same icons, in the same place beside the box, as in Ask AI (js/tour.js).
@@ -60,12 +64,16 @@
       el("div", { className: "tools extras" }, sound, voice, files, folder, drop), attached, state,
       el("div", { className: "tools" }, input),
       el("div", { className: "tools" }, talk, el("div", { className: "switch" }, autoBtn, reviewBtn), submitBtn), filePicker, folderPicker);
-    // the one text box grows with what is in it
+    /** Makes the text box as tall as its text. */
     const grow = () => { input.style.height = "auto"; if (input.scrollHeight) input.style.height = input.scrollHeight + 4 + "px"; input.scrollTop = input.scrollHeight; };
 
     // Auto-send or Review: what a finished message does. The last choice is remembered in this browser.
     let sending = "auto";
     try { sending = localStorage.getItem(SENDING) === "review" ? "review" : "auto"; } catch (_) {}
+    /**
+     * Chooses what a finished spoken message does, and remembers it in this browser.
+     * @param {'auto'|'review'} wanted
+     */
     function choose(wanted) {
       sending = wanted;
       try { localStorage.setItem(SENDING, wanted); } catch (_) {}
@@ -122,10 +130,13 @@
     // speaking: an answer is being read, and ☁️ has become ✋.
     let on = false, phrase = null, speaking = false;
     const Ear = () => window.VoiceEar;
+    /**
+     * @returns {boolean} true when speech can go to Whisper
+     */
     const canHear = () => !!(whisper && whisper.ready() && Ear() && Ear().supported());
     const NOTHING = "I heard nothing. If you are on a voice call, end it first: it can hold the microphone.";
     const CHECK = "Read it through, correct it if needed, then tap Send.";
-    // ☁️ start, ⏹ stop, ✋ interrupt: one button, showing what a tap will do now.
+    /** Sets the one talk button to what a tap will do now: ☁️ start, ⏹ stop, ✋ interrupt. */
     function showMode() {
       const hearing = !!phrase && !phrase.over();
       talk.textContent = speaking ? "✋" : hearing ? "⏹" : "☁️";
@@ -133,7 +144,10 @@
       talk.setAttribute("aria-label", talk.title);
       talk.classList.toggle("on", speaking || hearing);
     }
-    // Ends hands free at once: drops the recording, stops reading aloud, shows why.
+    /**
+     * Ends hands free at once: drops the recording, stops reading aloud, shows why.
+     * @param {string} [message]
+     */
     function stopVoice(message) {
       on = speaking = false;
       if (phrase) phrase.cancel();
@@ -142,7 +156,7 @@
       showMode();
       say(message);
     }
-    // Takes one spoken message (js/voice-talk.js), then decides: send it, wait for Send, listen again, or stop.
+    /** Takes one spoken message (js/voice-talk.js), then sends it, waits for Send, listens again or stops. */
     function listen() {
       if (phrase) phrase.cancel();
       speaking = false;
@@ -220,7 +234,10 @@
     };
 
     let busy = false;
-    // Sends what is in the box, reads the answer aloud and, when hands free is on, listens again.
+    /**
+     * Sends what is in the box, reads the answer aloud and, when hands free is on, listens again.
+     * @returns {Promise<void>}
+     */
     async function submit() {
       if (phrase) { if (!phrase.over()) { phrase.hold(); showMode(); } return; } // still speaking: finish first, then Send
       const typed = input.value.trim();

@@ -107,9 +107,25 @@
   wide.addEventListener("change", () => { if (!box.hidden) layout(); });
   // ---------- Size: drag the edge; the board beside or above the window stays usable ----------
   const WIDTH = "sketchpad_page_width_v1", HEIGHT = "sketchpad_page_height_v1";
+  /**
+   * @param {string} name storage key
+   * @returns {number} the remembered size in pixels, or 0
+   */
   const saved = name => { try { return +localStorage.getItem(name) || 0; } catch (_) { return 0; } };
+  /**
+   * @param {number} w wanted width
+   * @returns {number} width that leaves some board visible
+   */
   const fitWidth = w => Math.round(Math.max(280, Math.min(w, window.innerWidth - 60)));
+  /**
+   * @param {number} h wanted height
+   * @returns {number} height that keeps the controls usable and leaves some board visible
+   */
   const fitHeight = h => Math.round(Math.max(280, Math.min(h, window.innerHeight - 60)));
+  /**
+   * Sets the bottom window's height; a low window keeps only the chat, talk and send.
+   * @param {number} height 0 for the usual height
+   */
   function setHeight(height) { // 0: the usual height
     const h = height ? fitHeight(height) : 0;
     box.style.height = box.style.maxHeight = h ? h + "px" : "";
@@ -121,11 +137,13 @@
     grip.setPointerCapture(down.pointerId);
     const side = box.classList.contains("side"), bottom = box.getBoundingClientRect().bottom;
     let size = 0;
+    /** Follows the finger or mouse while the grip is dragged. */
     const move = e => {
       size = side ? fitWidth(window.innerWidth - e.clientX) : fitHeight(bottom - e.clientY);
       if (side) document.body.style.setProperty("--tour-w", size + "px");
       else setHeight(size);
     };
+    /** Ends the drag and remembers the size. */
     const up = () => {
       grip.removeEventListener("pointermove", move);
       grip.removeEventListener("pointerup", up);
@@ -140,6 +158,10 @@
   });
 
   // ---------- Full screen: ⛶ to fill the screen, ⤡ to go back ----------
+  /**
+   * Fills the screen with the chat, or goes back.
+   * @param {boolean} on
+   */
   function expand(on) {
     box.classList.toggle("full", on);
     full.textContent = on ? "⤡" : "⛶";
