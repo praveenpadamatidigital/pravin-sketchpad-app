@@ -44,7 +44,10 @@
    */
   function phrase({ box, whisper, auto, fix, say, done }) {
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    const useWhisper = !!(whisper && whisper.ready() && window.VoiceEar && window.VoiceEar.supported());
+    // On Android a recording holds the microphone and the phone's recognition then gives no live words, so only the
+    // recognition is used there. Elsewhere both run, and Whisper's words replace the live ones.
+    const phoneOnly = !!Recognition && /Android/i.test(navigator.userAgent);
+    const useWhisper = !phoneOnly && !!(whisper && whisper.ready() && window.VoiceEar && window.VoiceEar.supported());
     const before = box.value.trim(), said = [];
     let live = "", held = false, stopped = false, edited = false, over = false, cancelled = false;
     let ear = null, recognition = null, quiet = null, problem = "";

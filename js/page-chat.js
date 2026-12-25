@@ -23,7 +23,7 @@
   function create({ send, whisper }) {
     document.head.appendChild(el("style", { textContent:
       ".pm .log{flex:1 1 0;min-height:80px;overflow-y:auto;font-size:15px;line-height:1.45}.pm .log>div{white-space:pre-wrap;margin:6px 0;padding:8px 10px;border-radius:12px;background:var(--bg-base);width:fit-content;max-width:92%}" +
-      ".pm .log>.you{margin-left:auto;background:#E07B10;color:#111}.pm .log a{display:block;padding:8px 0}" +
+      ".pm .log>.you{margin-left:auto;background:#E07B10;color:#111;cursor:pointer}.pm .log a{display:block;padding:8px 0}" +
       ".pm .log .btn{display:block;margin-top:8px;min-height:44px}.pm .chat{display:flex;flex-direction:column;flex:1 0 auto;min-height:0}" +
       ".pm .tools{display:flex;gap:6px;align-items:center;margin-top:6px}.pm .tools .btn{min-height:44px;min-width:44px;padding:4px 8px;white-space:nowrap}" +
       ".pm .tools :is(select,textarea){flex:1;min-width:0;margin:0}.pm .tools .talk{font-size:22px;border-color:#E07B10}.pm .tools .send{margin-left:auto;min-width:80px;font-weight:700;background:#E07B10;border-color:#E07B10;color:#111}" +
@@ -239,9 +239,31 @@
       log.append(bubble);
       log.scrollTop = log.scrollHeight;
       if (kind !== "you") waiting.push(text);
+      return bubble;
+    }
+    /**
+     * The owner's own message can be tapped to bring it back into the box, changed and sent again.
+     * The model's replies cannot.
+     * @param {HTMLElement} bubble the owner's message in the chat
+     * @param {string} text what was sent
+     */
+    function editable(bubble, text) {
+      bubble.tabIndex = 0;
+      bubble.title = "Tap to edit and send again";
+      bubble.setAttribute("role", "button");
+      /** Puts the message back in the box. */
+      const reuse = () => {
+        if (phrase) stopVoice();
+        input.value = text;
+        grow();
+        input.focus();
+        say("Change it, then tap Send.");
+      };
+      bubble.addEventListener("click", () => { if (!String(window.getSelection())) reuse(); }); // selecting text to copy is left alone
+      bubble.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); reuse(); } });
     }
     const show = {
-      you: text => { input.value = ""; grow(); add("you", text); },
+      you: text => { input.value = ""; grow(); editable(add("you", text), text); },
       model: text => { if (text) add("model", text); },
       note: text => add("note", text),
       // A complete, checked page that waits for a tap. create() saves it and resolves to the new page.
