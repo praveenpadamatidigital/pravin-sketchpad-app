@@ -28,23 +28,23 @@
     // the grip: the left edge of the side window, or the top edge of the bottom window
     ".pm .grip{position:absolute;touch-action:none}.pm.full .grip,.pm.mini .grip{display:none}" +
     ".pm .grip::after{content:'';position:absolute;border-radius:3px;background:#E07B10}" +
-    ".pm:not(.side) .grip{left:0;right:0;top:0;height:18px;cursor:ns-resize}.pm:not(.side) .grip::after{left:calc(50% - 28px);top:6px;width:56px;height:5px}" +
+    ".pm:not(.side) .grip{left:0;right:0;top:0;height:14px;cursor:ns-resize}.pm:not(.side) .grip::after{left:calc(50% - 28px);top:4px;width:56px;height:5px}" +
     ".pm.side .grip{left:0;top:0;bottom:0;width:18px;cursor:ew-resize}.pm.side .grip::after{left:4px;top:45%;width:5px;height:56px}" +
-    ".tour-bar.pm:not(.side):not(.full):not(.mini){padding-top:20px}.tour-bar.pm.side:not(.full){padding-left:20px}" +
-    // a window dragged low keeps only the conversation and the talk and send controls, so they stay in view
-    ".tour-bar.pm.short>p,.pm.short>.pick,.pm.short>details,.pm.short>.limit-row,.pm.short .extras{display:none}.tour-bar.pm.short>.chat{min-height:0}.pm.short .log{min-height:40px}" +
-    ".pm .tour-head{touch-action:none;user-select:none}" +
+    ".tour-bar.pm:not(.side):not(.full):not(.mini){padding-top:14px}.tour-bar.pm.side:not(.full){padding-left:20px}" +
+    ".pm .key-row{display:flex;align-items:center;gap:6px;font-size:13px}.pm .key-row input{flex:1;min-width:0}.pm .key-row span{margin-right:auto}" +
+    // the title bar is thin, to leave the height to the chat, and drags the window
+    ".pm .tour-head{margin:0 0 2px;gap:4px;touch-action:none;user-select:none}.pm .tour-head .btn{min-height:30px;min-width:36px;padding:0 8px}" +
+    ".pm.short .log{min-height:40px}" +
     // full screen: only the conversation, in a column that is easy to read
     ".tour-bar.pm.full{top:0;right:0;bottom:0;left:0;width:auto;max-width:none;height:auto;max-height:none;margin:0;border-radius:0;border-width:0;z-index:2000;padding-inline:max(10px,calc((100% - 900px) / 2))}" +
-    ".pm.full>p,.pm.full>details,.pm.full>.limit-row{display:none}.pm.full .log{font-size:17px}.pm.full .log>.model{max-width:100%}" +
+    ".pm.full .log{font-size:17px}.pm.full .log>.model{max-width:100%}" +
     ".pm :is(textarea,input,select){display:block;width:100%;box-sizing:border-box;margin:4px 0;padding:8px;font:inherit;font-size:16px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-base);color:var(--text-primary)}" +
-    ".pm .pick{display:flex;gap:6px}.pm .pick select{flex:1;min-width:0}" +
     ".pm .limit-row{display:flex;align-items:center;gap:6px;min-height:40px;font-size:13px}.pm .limit-row input{display:inline-block;width:auto;margin:0;padding:4px 6px}.pm .limit-row input[type=checkbox]{width:22px;height:22px}.pm .limit-row input[type=number]{width:84px}.pm .limit-row .used{margin-left:auto;opacity:.7}" +
     ".pm summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:14px}" +
     ".pm .row{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}.pm .btn{min-height:44px}.pm .say{white-space:pre-line;font-size:13px;opacity:1}" +
-    // a short screen (small phone, keyboard open): the privacy note and the text box give up their room, so Send stays in reach
-    "@media (max-height:680px){.tour-bar.pm:not(.full)>p{display:none}.pm .tools textarea{max-height:14vh}}" +
-    ".tour-bar.pm>.chat{flex:1 0 auto;min-height:250px}.pm [hidden]{display:none !important}.pm.mini{height:auto}.pm.mini>:not(.tour-head){display:none}" +
+    // a short screen (small phone, keyboard open): the text box gives up some room, so Send stays in reach
+    "@media (max-height:680px){.pm .composer textarea{max-height:14vh}}" +
+    ".tour-bar.pm>.chat{flex:1 1 0;min-height:0}.pm [hidden]{display:none !important}.pm.mini{height:auto}.pm.mini>:not(.tour-head){display:none}" +
     "body.pm-on :is(#voicePageBtn,#voiceStatus,#qtFab){display:none !important}" });
   document.head.appendChild(style);
 
@@ -61,7 +61,8 @@
   const about = el("p", {});
   const say = el("p", { className: "say" });
   const go = el("button", { type: "button", className: "btn", textContent: "Make page" });
-  const close = el("button", { type: "button", className: "btn", textContent: "✕ Close" });
+  const close = el("button", { type: "button", className: "btn", textContent: "✕", title: "Close" });
+  close.setAttribute("aria-label", "Close");
   const size = el("button", { type: "button", className: "btn", textContent: "▁", title: "Minimise, to see the drawing" });
   const full = el("button", { type: "button", className: "btn", textContent: "⛶", title: "Expand to full screen, to read" });
   full.setAttribute("aria-label", full.title);
@@ -123,9 +124,19 @@
     el("p", { textContent: "Or paste text:" }), text,
     el("p", { textContent: "Or choose a text file:" }), file,
     say, el("div", { className: "row" }, go));
+  // the key of the chosen model's service, right under the model picker
+  const saveKey = el("button", { type: "button", className: "btn", textContent: "Save key" });
+  const keyChange = el("button", { type: "button", className: "btn", textContent: "Change key" });
+  const keyNote = el("span", {});
+  const keyRow = el("div", { className: "key-row" }, keyNote, key, saveKey, keyChange);
+  // the thin title bar; it is also the handle to drag the window bigger or smaller
+  const head = el("div", { className: "tour-head" }, el("span", { textContent: "🪄 Make page" }), full, size, close);
   const box = el("div", { className: "tour-bar chatting pm", hidden: true },
-    el("div", { className: "tour-head" }, el("span", { textContent: "🪄 Make page" }), full, size, close),
-    el("div", { className: "pick" }, folder, pick), limit, key, about, chat.element, own, grip);
+    head,
+    chat.element, grip);
+  // only the thin header and the chat are on view: everything else is behind "+" in the input bar
+  chat.place(pick, [keyRow, folder, limit, own]);
+  own.querySelector("summary").after(about); // the privacy note is read when wanted, not over the chat
   (document.querySelector(".app") || document.body).appendChild(box);
 
   // A column beside the board on a wide screen; a tall window at the bottom on a phone held upright.
@@ -249,14 +260,30 @@
     pick.value = [...pick.options].some(o => o.value === want) ? want : "groq";
     showService();
   }
+  /**
+   * Shows the key box with "Save key" when the chosen model's service has no key yet, else a line saying it is saved.
+   * A saved key is never removed here; it is only replaced when a new one is typed and saved.
+   * @param {boolean} [change] true to show the box although a key is saved
+   */
+  function showKey(change) {
+    const ask = change || !window.AskAi.hasKey(provider());
+    key.hidden = saveKey.hidden = !ask;
+    keyChange.hidden = ask;
+    keyNote.textContent = ask ? "" : service().name + " key saved";
+  }
   function showService() {
-    key.hidden = window.AskAi.hasKey(provider());
+    showKey();
     key.placeholder = "Your " + service().name + " key (kept only in this browser)";
     about.textContent = "What you type or give here is sent to " + service().name + " with your key." +
       (provider() === "openrouter" ? " Free models there may keep or learn from it." : "") + " The page and note are saved to your private GitHub data.";
   }
   fillModels([]);
   pick.addEventListener("change", () => { localStorage.setItem(CHOICE, pick.value); key.value = ""; showService(); });
+  // the key box: Save key or Enter keeps what was typed, in this browser only
+  const saveTyped = () => { if (key.value.trim()) { window.AskAi.setKey(provider(), key.value); key.value = ""; showKey(); } };
+  saveKey.addEventListener("click", saveTyped);
+  key.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); saveTyped(); } });
+  keyChange.addEventListener("click", () => { showKey(true); key.focus(); });
 
   open.addEventListener("click", async () => {
     window.FreeModels.load().then(list => { if (!busy) fillModels(list); });
@@ -335,7 +362,7 @@
       const seconds = Number(res.headers.get("retry-after")) || 65;
       if (seconds <= 120) { status("Free limit for this minute. Waiting " + seconds + " seconds…"); await wait(seconds); return model(messages, true, extra); }
     }
-    if (res.status === 401) { window.AskAi.setKey(id, ""); key.hidden = false; throw new Error(to.name + " did not accept the key. Paste it again."); }
+    if (res.status === 401) { window.AskAi.setKey(id, ""); showKey(true); chat.openMenu(); throw new Error(to.name + " did not accept the key. Paste it again."); }
     const reply = await res.json().catch(() => ({}));
     const content = reply.choices && reply.choices[0] && reply.choices[0].message && reply.choices[0].message.content;
     if (res.ok && content) { answeredBy = reply.model || to.model; finish = reply.choices[0].finish_reason || ""; return content; }
@@ -372,9 +399,10 @@
 
   const lock = on => { busy = go.disabled = pick.disabled = on; chat.lock(on); };
   function takeKey() {
-    if (key.value.trim()) { window.AskAi.setKey(provider(), key.value); key.value = ""; key.hidden = true; }
+    if (key.value.trim()) { window.AskAi.setKey(provider(), key.value); key.value = ""; showKey(); }
     if (!window.AskAi.hasKey(provider())) {
-      key.hidden = false;
+      showKey();
+      chat.openMenu();
       key.scrollIntoView({ block: "nearest" });
       return "Paste your " + service().name + " key in the key box first" + (provider() === "openrouter" && window.AskAi.hasKey("groq") ? ", or choose Groq in the model list." : ".");
     }
