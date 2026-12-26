@@ -821,6 +821,7 @@
 <script src="js/voice-color.js"></script>
 <script src="js/free-spot.js"></script>
 <script src="js/pick-shape.js"></script>
+<script src="js/arrow-links.js"></script>
 <script src="js/uml-shapes.js"></script>
 <script src="js/touch-guard.js"></script>
 <script src="js/open-view.js"></script>
@@ -3350,7 +3351,10 @@
   }
   function eraseAt(pt) {
     const before = items.length;
-    items = items.filter(it => !hitsItemForErase(it, pt.x, pt.y));
+    // a box with things inside is erased only from its border, so an inner box can be erased alone
+    const hit = it => hitsItemForErase(it, pt.x, pt.y)
+      && !(it.kind === "box" && !it.uml && PickShape.holdsOthers(it, items) && !onShapeBorder(it, pt.x, pt.y));
+    items = ArrowLinks.dropLoose(items, items.filter(it => !hit(it)));
     if (items.length !== before) {
       if (selectedId && !items.some(it => it.id === selectedId)) selectedId = null;
       saveLocal();
@@ -3688,6 +3692,7 @@
     if (resizeState) {
       const it = items.find(i => i.id === resizeState.id);
       if (it && isResizable(it)) {
+        if (it.kind === "box" && !resizeState.links) resizeState.links = ArrowLinks.plan(items, it);
         const dx = pt.x - resizeState.startX, dy = pt.y - resizeState.startY;
         const c = resizeState.corner || "se";
         if (c === "se") {
@@ -3711,6 +3716,7 @@
           it.w = newW;
           it.h = newH;
         }
+        if (resizeState.links) ArrowLinks.resize(resizeState.links, it);
         scheduleRender();
       }
       return;
@@ -3723,8 +3729,11 @@
           const a = itemAnchor(it);
           moveItemBy(it, (pt.x - dragState.dx) - a.x, (pt.y - dragState.dy) - a.y);
         } else {
+          if (it.kind === "box" && !dragState.links) dragState.links = ArrowLinks.plan(items, it);
+          const fromX = it.x, fromY = it.y;
           it.x = pt.x - dragState.dx;
           it.y = pt.y - dragState.dy;
+          if (dragState.links) ArrowLinks.move(dragState.links, it.x - fromX, it.y - fromY);
         }
         scheduleRender();
       }
@@ -4135,7 +4144,7 @@
   delSelBtn.addEventListener("click", () => {
     if (!selectedId) return;
     pushHistory(items);
-    items = items.filter(i => i.id !== selectedId);
+    items = ArrowLinks.dropLoose(items, items.filter(i => i.id !== selectedId));
     selectedId = null;
     saveLocal();
     syncUI();
@@ -4608,7 +4617,7 @@
   document.getElementById("ctxDelBtn").addEventListener("click", () => {
     if (!selectedId) return;
     pushHistory(items);
-    items = items.filter(i => i.id !== selectedId);
+    items = ArrowLinks.dropLoose(items, items.filter(i => i.id !== selectedId));
     selectedId = null;
     popupEditing = false;
     popupColorsOpen = false;
@@ -4735,7 +4744,7 @@
   document.getElementById("sdDelete").addEventListener("click", () => {
     if (!sdItemId) return;
     pushHistory(items);
-    items = items.filter(i => i.id !== sdItemId);
+    items = ArrowLinks.dropLoose(items, items.filter(i => i.id !== sdItemId));
     selectedId = null;
     saveLocal();
     syncUI();
