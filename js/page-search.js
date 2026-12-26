@@ -2,7 +2,7 @@
    Type any words from a page name, id or folder; matches from all folders are listed, current folder first,
    then by level (L1, L2, L3...). Online, it also lists matches inside the notes (.md) and the diagram boxes:
    a note opens at the matching section, a box is selected and centred. Tap a result, or press Enter for the first.
-   With nothing typed, the pickers are unchanged. */
+   "Search in" limits the results to one folder. With nothing typed, the pickers are unchanged. */
 (() => {
   "use strict";
   const pageSelect = document.getElementById("pageSelect"), folderSelect = document.getElementById("folderSelect");
@@ -15,6 +15,8 @@
     ".pg-results{position:fixed;z-index:1000;width:420px;max-width:90vw;overflow-y:auto;background:#111827;color:#f1f5f9;border:1px solid #64748b;border-radius:8px}" +
     ".phone .pg-results{position:static;width:auto;max-width:420px;max-height:45vh;margin-top:4px}" +
     ".pg-results[hidden]{display:none}" +
+    ".pg-results label{display:flex;gap:8px;align-items:center;padding:8px 12px;font-size:13px;border-bottom:1px solid #64748b55}" +
+    ".pg-results select{flex:1;min-width:0;min-height:40px;font-size:16px;border-radius:8px;border:1px solid #64748b;background:#111827;color:inherit;padding:4px 8px}" +
     ".pg-results button{display:flex;width:100%;min-height:44px;gap:8px;align-items:center;justify-content:space-between;text-align:left;padding:8px 12px;background:transparent;color:inherit;border:0;border-bottom:1px solid #64748b55;font-size:15px;cursor:pointer}" +
     ".pg-results button:hover,.pg-results button:focus{background:#3b82f633}" +
     ".pg-results small{opacity:.65;white-space:nowrap}" +
@@ -28,6 +30,9 @@
   wrap.innerHTML = '<input type="search" id="pageSearchInput" placeholder="\u{1F50D} Find pages and notes\u2026" aria-label="Find pages and notes" autocomplete="off" spellcheck="false" enterkeyhint="go"><div class="pg-results" hidden></div>';
   pageSelect.after(wrap);
   const input = wrap.querySelector("input"), list = wrap.querySelector(".pg-results");
+  // The list has a fixed top ("Search in") and a body that is redrawn, so redrawing never closes the open dropdown.
+  list.innerHTML = '<label>Search in <select id="pageSearchScope"></select></label><div></div>';
+  const scope = list.querySelector("select"), body = list.querySelector("div");
   let pages = [];
   let reading = ""; // what the list says while notes are still being downloaded
 
@@ -38,19 +43,29 @@
       if (Array.isArray(index.pages)) pages = index.pages.map(p => ({ id: String(p.id), name: String(p.name || p.id), folder: p.folder || "General" }));
     } catch (_) { /* keep the last list */ }
   }
+  /** Puts "All folders" and every folder that has pages into "Search in", keeping the choice already made. */
+  function fillScopes() {
+    const chosen = scope.value, folders = [...new Set(pages.map(p => p.folder))].sort((a, b) => a.localeCompare(b));
+    scope.textContent = "";
+    scope.add(new Option("All folders", ""));
+    folders.forEach(f => scope.add(new Option(f, f)));
+    scope.value = folders.includes(chosen) ? chosen : "";
+  }
+  /** @returns {boolean} whether a result from this folder is wanted */
+  const inScope = folder => !scope.value || folder === scope.value;
   const level = p => { const m = /^L(\d)/.exec(p.name); return m ? +m[1] : 9; };
   function matches() {
     const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return null;
     const here = folderSelect.value;
     return pages
-      .filter(p => { const text = (p.name + " " + p.id + " " + p.folder).toLowerCase(); return words.every(w => text.includes(w)); })
+      .filter(p => { if (!inScope(p.folder)) return false; const text = (p.name + " " + p.id + " " + p.folder).toLowerCase(); return words.every(w => text.includes(w)); })
       .sort((a, b) => (b.folder === here) - (a.folder === here) || a.folder.localeCompare(b.folder) || level(a) - level(b) || a.name.localeCompare(b.name, undefined, { numeric: true }));
   }
   function show() {
     const found = matches();
     list.hidden = !found;
-    list.textContent = "";
+    body.textContent = "";
     if (!found) return;
     place();
     found.slice(0, LIMIT).forEach(p => {
@@ -61,7 +76,7 @@
       folder.textContent = p.folder;
       b.append(name, folder);
       b.addEventListener("click", () => open(p));
-      list.append(b);
+      body.append(b);
     });
     const inside = showInside();
     const note = !found.length && !inside ? (reading || "Nothing matches.") : found.length > LIMIT ? (found.length - LIMIT) + " more page names: type another word." : reading;
@@ -70,12 +85,12 @@
   function addText(tag, text) {
     const e = document.createElement(tag);
     e.textContent = text;
-    list.append(e);
+    body.append(e);
   }
   /** Lists the matches inside notes and diagram boxes. Returns how many there are. */
   function showInside() {
     if (!window.SearchIndex || !window.SearchIndex.available()) return 0;
-    const hits = window.SearchCore.search(window.SearchIndex.units(), input.value, folderSelect.value);
+    const hits = window.SearchCore.search(window.SearchIndex.units().filter(u => inScope(u.page.folder)), input.value, folderSelect.value);
     if (hits.length) addText("h4", "Inside notes and diagrams");
     hits.slice(0, LIMIT).forEach(hit => {
       const b = document.createElement("button"), title = document.createElement("span"), where = document.createElement("small"), text = document.createElement("small");
@@ -87,7 +102,7 @@
       text.textContent = hit.snippet;
       b.append(title, where, text);
       b.addEventListener("click", () => openHit(hit));
-      list.append(b);
+      body.append(b);
     });
     if (hits.length > LIMIT) addText("p", (hits.length - LIMIT) + " more places: type another word.");
     return hits.length;
@@ -130,8 +145,10 @@
     const menu = document.getElementById("menuPanel"); // the phone menu closes, as it does after picking from the Page list
     if (menu && !menu.hidden) document.getElementById("menuBtn").click();
   }
-  input.addEventListener("focus", async () => { await load(); show(); readInside(); });
+  input.addEventListener("focus", async () => { await load(); fillScopes(); show(); readInside(); });
   input.addEventListener("input", show);
+  scope.addEventListener("change", show);
+  scope.addEventListener("keydown", e => e.stopPropagation()); // the board's shortcut keys must not act here
   input.addEventListener("keydown", e => {
     e.stopPropagation();
     if (e.key === "Escape") { input.value = ""; show(); }
