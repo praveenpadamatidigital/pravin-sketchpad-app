@@ -1231,6 +1231,63 @@
     return payload;
   }
 
+  // ---------- text for the search box (js/search-index.js). Read only. ----------
+  /**
+   * @returns {Promise<{path: string, sha: ?string, type: string, page: object}[]>} every page file and note, with the
+   * version id from the folder listing. Notes that belong to no page get an empty page id.
+   */
+  async function searchFiles() {
+    var catalog = await buildCatalog(), out = [], taken = new Set();
+    function add(path, type, page) {
+      var cut = path.lastIndexOf("/"), list = listCache[path.slice(0, cut)];
+      var sha = list && list.shas && list.shas[path.slice(cut + 1)];
+      if (!sha) return; // listed nowhere: there is no such file
+      taken.add(path);
+      out.push({ path: path, sha: sha, type: type, page: page });
+    }
+    for (var i = 0; i < catalog.length; i++) {
+      var e = catalog[i], rel = await pageRel(e.id), page = { id: e.id, name: e.name, folder: e.folder };
+      add(rel, "board", page);
+      add(rel.replace(/\.json$/i, ".md"), "note", page);
+    }
+    DOMAINS.forEach(function (d) {
+      ((listCache[d.dir] || {}).names || []).forEach(function (name) {
+        var path = d.dir + "/" + name;
+        if (/\.md$/i.test(name) && !taken.has(path)) add(path, "note", { id: "", name: name, folder: d.folder });
+      });
+    });
+    return out;
+  }
+  /**
+   * Reads several files in one request (GitHub GraphQL). A file that cannot come that way is read on its own.
+   * @param {{path: string, sha: string}[]} files
+   * @returns {Promise<{path: string, sha: string, text: string}[]>}
+   */
+  async function searchRead(files) {
+    var repo = cfg().repo.split("/"), data = null;
+    var query = "query($o:String!,$n:String!){repository(owner:$o,name:$n){" +
+      files.map(function (f, i) { return "f" + i + ":object(oid:" + JSON.stringify(f.sha) + "){... on Blob{text isTruncated}}"; }).join(" ") + "}}";
+    try {
+      var r = await nativeFetch("https://api.github.com/graphql", { method: "POST", headers: { "Authorization": "Bearer " + cfg().token }, body: JSON.stringify({ query: query, variables: { o: repo[0], n: repo[1] } }) });
+      if (r.ok) data = ((await r.json()).data || {}).repository;
+    } catch (_) { /* read them one by one below */ }
+    var out = [], rest = [];
+    files.forEach(function (f, i) {
+      var blob = data && data["f" + i];
+      if (blob && typeof blob.text === "string" && !blob.isTruncated) out.push({ path: f.path, sha: f.sha, text: blob.text });
+      else rest.push(f);
+    });
+    for (var k = 0; k < rest.length; k += 6) {
+      var got = await Promise.all(rest.slice(k, k + 6).map(async function (f) {
+        var file = await ghGetFile(f.path, false, f.sha);
+        return file.exists ? { path: f.path, sha: file.sha, text: file.text } : null;
+      }));
+      out = out.concat(got.filter(Boolean));
+    }
+    return out;
+  }
+  window.__sketchpadSearchData = { list: searchFiles, read: searchRead };
+
   // ---------- voice matcher (same scoring as live-server.js) ----------
   var VOICE_FILLER = new Set("hey now we are going to review the load open show switch go page tab board whiteboard related about for me please a an of in on to hi hello ok okay can you lets let and is it this that our want wanna will would like see view display jump navigate take bring up into at with i my uh um erm".split(" "));
   var SPOKEN_DIGITS = { one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9" };
@@ -1717,7 +1774,7 @@
     document.body.appendChild(notes);
     var msg = document.getElementById("gb10Msg");
     document.getElementById("gb10Close").onclick = function () { ghModalDismissed = true; modal.classList.remove("open"); };
-    document.getElementById("gb10Clear").onclick = function () { lsSet(LS_TOKEN, ""); document.getElementById("gb10Token").value = ""; msg.textContent = "Token removed from this browser."; setGhBadge(); };
+    document.getElementById("gb10Clear").onclick = function () { lsSet(LS_TOKEN, ""); if (window.SearchIndex) window.SearchIndex.clear(); document.getElementById("gb10Token").value = ""; msg.textContent = "Token removed from this browser."; setGhBadge(); };
     document.getElementById("gb10Save").onclick = async function () {
       var repo = document.getElementById("gb10Repo").value.trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/i, "").replace(/^\/+|\/+$/g, "");
       var token = document.getElementById("gb10Token").value.trim();
@@ -1768,9 +1825,30 @@
     document.getElementById("gb10Msg").textContent = first && configured() ? "GitHub rejected the saved token. Paste a new one." : "";
     modal.classList.add("open");
   }
+  /**
+   * Shows a note that belongs to no page (for example a folder's home note), read only. For js/page-search.js.
+   * @param {string} path the file in the private data repo
+   */
+  async function openNotesFile(path) {
+    notesPid = null;
+    notes.classList.add("open");
+    var st = document.getElementById("gb10NotesStatus"); st.textContent = "Loading...";
+    document.getElementById("gb10NotesEdit").hidden = true; document.getElementById("gb10NotesView").hidden = false;
+    document.getElementById("gb10NotesSave").hidden = true; document.getElementById("gb10NotesEditBtn").hidden = true;
+    try {
+      var f = await ghGetFile(path);
+      if (!f.exists) throw new Error("not found");
+      notesRaw = f.text.replace(/^\uFEFF/, "");
+      document.getElementById("gb10NotesView").innerHTML = renderMarkdown(notesRaw);
+      document.getElementById("gb10NotesPath").textContent = path + "  (private repo " + cfg().repo + ")";
+      st.textContent = "";
+    } catch (e) { st.textContent = "Could not load notes: " + (e && e.message || e); }
+  }
+  window.__sketchpadNotes = { open: openNotes, openFile: openNotesFile };
   async function openNotes(pid) {
     notesPid = pid;
     notes.classList.add("open");
+    document.getElementById("gb10NotesEditBtn").hidden = false;
     var st = document.getElementById("gb10NotesStatus"); st.textContent = "Loading...";
     document.getElementById("gb10NotesEdit").hidden = true; document.getElementById("gb10NotesView").hidden = false;
     document.getElementById("gb10NotesSave").hidden = true; document.getElementById("gb10NotesEditBtn").textContent = "Edit";
@@ -5256,6 +5334,17 @@
   window.__sketchpadView = {
     open: () => fitBoardToView(true),
     fit: () => fitBoardToView(false),
+    /** For js/page-search.js: select one box and bring it to the middle of the screen. The board is not changed. */
+    showItem: id => {
+      const it = items.find(i => i.id === id), b = it && itemBounds(it);
+      if (!b) return;
+      selectedId = id;
+      zoom = Math.max(zoom, OpenView.READABLE);
+      panX = canvasSize.w / 2 - (b.x1 + b.x2) / 2 * zoom;
+      panY = canvasSize.h / 2 - (b.y1 + b.y2) / 2 * zoom;
+      showZoom();
+      syncUI();
+    },
     nothingVisible: () => items.length > 0 && !items.some(it => {
       const b = itemBounds(it);
       return b && b.x2 * zoom + panX > 0 && b.x1 * zoom + panX < canvasSize.w && b.y2 * zoom + panY > 0 && b.y1 * zoom + panY < canvasSize.h;
@@ -6908,6 +6997,9 @@
 <script src="js/page-maker.js"></script>
 <script src="js/tour.js"></script>
 <script src="js/box-links.js"></script>
+<script src="js/search-core.js"></script>
+<script src="js/search-index.js"></script>
+<script src="js/notes-nav.js"></script>
 <script src="js/page-search.js"></script>
 </body>
 </html>

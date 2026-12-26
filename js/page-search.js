@@ -1,6 +1,8 @@
-/* page-search.js: "Find a page" box under the Page list.
+/* page-search.js: "Find" box under the Page list.
    Type any words from a page name, id or folder; matches from all folders are listed, current folder first,
-   then by level (L1, L2, L3...). Tap one, or press Enter for the first. With nothing typed, the pickers are unchanged. */
+   then by level (L1, L2, L3...). Online, it also lists matches inside the notes (.md) and the diagram boxes:
+   a note opens at the matching section, a box is selected and centred. Tap a result, or press Enter for the first.
+   With nothing typed, the pickers are unchanged. */
 (() => {
   "use strict";
   const pageSelect = document.getElementById("pageSelect"), folderSelect = document.getElementById("folderSelect");
@@ -16,15 +18,18 @@
     ".pg-results button{display:flex;width:100%;min-height:44px;gap:8px;align-items:center;justify-content:space-between;text-align:left;padding:8px 12px;background:transparent;color:inherit;border:0;border-bottom:1px solid #64748b55;font-size:15px;cursor:pointer}" +
     ".pg-results button:hover,.pg-results button:focus{background:#3b82f633}" +
     ".pg-results small{opacity:.65;white-space:nowrap}" +
-    ".pg-results p{margin:0;padding:10px 12px;opacity:.7}";
+    ".pg-results p{margin:0;padding:10px 12px;opacity:.7}" +
+    ".pg-results h4{margin:0;padding:8px 12px 4px;font-size:12px;opacity:.7;text-transform:uppercase}" +
+    ".pg-results button.pg-hit{display:block}.pg-hit span,.pg-hit small{display:block;white-space:normal;overflow-wrap:anywhere}";
   document.head.append(style);
 
   const wrap = document.createElement("div");
   wrap.className = "pg-search";
-  wrap.innerHTML = '<input type="search" id="pageSearchInput" placeholder="\u{1F50D} Find a page\u2026" aria-label="Find a page" autocomplete="off" spellcheck="false" enterkeyhint="go"><div class="pg-results" hidden></div>';
+  wrap.innerHTML = '<input type="search" id="pageSearchInput" placeholder="\u{1F50D} Find pages and notes\u2026" aria-label="Find pages and notes" autocomplete="off" spellcheck="false" enterkeyhint="go"><div class="pg-results" hidden></div>';
   pageSelect.after(wrap);
   const input = wrap.querySelector("input"), list = wrap.querySelector(".pg-results");
   let pages = [];
+  let reading = ""; // what the list says while notes are still being downloaded
 
   async function load() {
     try {
@@ -58,8 +63,53 @@
       b.addEventListener("click", () => open(p));
       list.append(b);
     });
-    const note = !found.length ? "No page matches." : found.length > LIMIT ? (found.length - LIMIT) + " more: type another word." : "";
-    if (note) { const n = document.createElement("p"); n.textContent = note; list.append(n); }
+    const inside = showInside();
+    const note = !found.length && !inside ? (reading || "Nothing matches.") : found.length > LIMIT ? (found.length - LIMIT) + " more page names: type another word." : reading;
+    if (note) addText("p", note);
+  }
+  function addText(tag, text) {
+    const e = document.createElement(tag);
+    e.textContent = text;
+    list.append(e);
+  }
+  /** Lists the matches inside notes and diagram boxes. Returns how many there are. */
+  function showInside() {
+    if (!window.SearchIndex || !window.SearchIndex.available()) return 0;
+    const hits = window.SearchCore.search(window.SearchIndex.units(), input.value, folderSelect.value);
+    if (hits.length) addText("h4", "Inside notes and diagrams");
+    hits.slice(0, LIMIT).forEach(hit => {
+      const b = document.createElement("button"), title = document.createElement("span"), where = document.createElement("small"), text = document.createElement("small");
+      b.type = "button";
+      b.className = "pg-hit";
+      b.dataset.page = hit.page.id || "";
+      title.textContent = (hit.type === "note" ? "\u{1F4C4} " + (hit.title || "Top of the notes") : "\u25A3 " + (hit.title || "Box note"));
+      where.textContent = hit.page.name + " \u00b7 " + hit.page.folder;
+      text.textContent = hit.snippet;
+      b.append(title, where, text);
+      b.addEventListener("click", () => openHit(hit));
+      list.append(b);
+    });
+    if (hits.length > LIMIT) addText("p", (hits.length - LIMIT) + " more places: type another word.");
+    return hits.length;
+  }
+  /** Opens the page of a result, then the note at its section, or the box itself. */
+  async function openHit(hit) {
+    const words = window.SearchCore.words(input.value);
+    if (hit.page.id) await open(hit.page);
+    else { input.value = ""; show(); }
+    if (hit.type === "board") { window.__sketchpadView.showItem(hit.itemId); return; }
+    window.NotesNav.jumpNext(hit.section, words);
+    if (hit.page.id) window.__sketchpadNotes.open(hit.page.id);
+    else window.__sketchpadNotes.openFile(hit.path);
+  }
+  /** Downloads what changed since last time; the list fills in as files arrive. */
+  async function readInside() {
+    if (!window.SearchIndex || !window.SearchIndex.available()) return;
+    try {
+      await window.SearchIndex.refresh((done, all) => { reading = "Reading notes\u2026 " + done + " of " + all; show(); });
+      reading = "";
+    } catch (e) { reading = "Could not read all the notes: " + (e && e.message || e); }
+    show();
   }
   // On a laptop the list floats over the board, under the box. On a phone it sits in the menu.
   function place() {
@@ -80,7 +130,7 @@
     const menu = document.getElementById("menuPanel"); // the phone menu closes, as it does after picking from the Page list
     if (menu && !menu.hidden) document.getElementById("menuBtn").click();
   }
-  input.addEventListener("focus", async () => { await load(); show(); });
+  input.addEventListener("focus", async () => { await load(); show(); readInside(); });
   input.addEventListener("input", show);
   input.addEventListener("keydown", e => {
     e.stopPropagation();
