@@ -821,6 +821,7 @@
 <script src="js/voice-color.js"></script>
 <script src="js/free-spot.js"></script>
 <script src="js/pick-shape.js"></script>
+<script src="js/elbow-arrows.js"></script>
 <script src="js/arrow-links.js"></script>
 <script src="js/uml-shapes.js"></script>
 <script src="js/touch-guard.js"></script>
@@ -2569,8 +2570,9 @@
     const u = 1 - t;
     return { x: u * u * a.x1 + 2 * u * t * c.x + t * t * a.x2, y: u * u * a.y1 + 2 * u * t * c.y + t * t * a.y2 };
   }
-  function arrowMid(a) { return arrowPoint(a, 0.5); }
+  function arrowMid(a) { return ElbowArrows.is(a) ? ElbowArrows.labelPoint(a) : arrowPoint(a, 0.5); }
   function arrowSamples(a) {
+    if (ElbowArrows.is(a)) return ElbowArrows.points(a);
     const n = isCurved(a) ? 28 : 1;
     const out = [];
     for (let i = 0; i <= n; i++) out.push(arrowPoint(a, i / n));
@@ -2592,6 +2594,7 @@
     const ctrl = arrowCtrl(item);
     const trace = () => {
       c.beginPath();
+      if (ElbowArrows.is(item)) { ElbowArrows.trace(c, item); return; }
       c.moveTo(item.x1, item.y1);
       if (curved) c.quadraticCurveTo(ctrl.x, ctrl.y, item.x2, item.y2);
       else c.lineTo(item.x2, item.y2);
@@ -2612,7 +2615,7 @@
     // arrowhead along tangent at end (for quadratic, tangent at t=1 is end - control)
     const tx = curved ? item.x2 - ctrl.x : item.x2 - item.x1;
     const ty = curved ? item.y2 - ctrl.y : item.y2 - item.y1;
-    const ang = Math.atan2(ty, tx);
+    const ang = ElbowArrows.is(item) ? ElbowArrows.headAngle(item) : Math.atan2(ty, tx);
     const head = 11;
     c.beginPath();
     c.moveTo(item.x2, item.y2);
@@ -2667,6 +2670,8 @@
       };
     }
     // open strokes
+    const ell = ElbowArrows.fromStroke(pts);
+    if (ell) return Object.assign({ id: makeId(), kind: "arrow", color, lineStyle }, ell);
     const ci = curveInfo(pts);
     const arrow = (extra) => Object.assign({ id: makeId(), kind: "arrow", x1: first.x, y1: first.y, x2: last.x, y2: last.y, color, lineStyle }, extra || {});
     // curved open stroke (bows away from the chord), including return arcs / self-loops
@@ -2752,7 +2757,7 @@
     return { x1, y1, x2, y2 };
   }
   function moveItemBy(it, dx, dy) {
-    if (it.kind === "arrow") { it.x1 += dx; it.y1 += dy; it.x2 += dx; it.y2 += dy; if (isCurved(it)) { it.cx += dx; it.cy += dy; } }
+    if (it.kind === "arrow") { it.x1 += dx; it.y1 += dy; it.x2 += dx; it.y2 += dy; if (isCurved(it)) { it.cx += dx; it.cy += dy; } if (ElbowArrows.is(it)) ElbowArrows.shift(it, dx, dy); }
     else if (it.kind === "stroke") { for (const p of it.points) { p.x += dx; p.y += dy; } }
     else { it.x += dx; it.y += dy; }
   }
@@ -3094,7 +3099,7 @@
   function hitCurveHandle(spt) {
     if (mode === "erase") return null;
     const sel = items.find(it => it.id === selectedId);
-    if (!isArrow(sel)) return null;
+    if (!isArrow(sel) || ElbowArrows.is(sel)) return null;
     const m = arrowMid(sel);
     const hx = m.x * zoom + panX, hy = m.y * zoom + panY;
     return Math.hypot(spt.x - hx, spt.y - hy) <= 24 ? sel : null;
@@ -3684,7 +3689,9 @@
     if (endpointDrag) {
       const it = items.find(i => i.id === endpointDrag.id);
       if (isArrow(it)) {
-        if (endpointDrag.end === "start") { it.x1 = pt.x; it.y1 = pt.y; } else { it.x2 = pt.x; it.y2 = pt.y; }
+        const fx = endpointDrag.end === "start" ? "x1" : "x2";
+        if (ElbowArrows.is(it)) ElbowArrows.moveEnd(it, fx, pt.x, pt.y);
+        else if (fx === "x1") { it.x1 = pt.x; it.y1 = pt.y; } else { it.x2 = pt.x; it.y2 = pt.y; }
         scheduleRender();
       }
       return;
@@ -4500,7 +4507,7 @@
     shapeRow.querySelectorAll("[data-conv]").forEach(b => b.classList.toggle("active", sel.kind === "box" && shapeOf(sel) === b.dataset.conv));
     lineRow.querySelectorAll("[data-ls]").forEach(b => b.classList.toggle("active", sel.kind === "arrow" && (sel.lineStyle || "solid") === b.dataset.ls));
     const curveBtn = document.getElementById("ctxCurveBtn");
-    curveBtn.textContent = sel.kind === "arrow" && isCurved(sel) ? "Straight" : "Curve";
+    curveBtn.textContent = sel.kind === "arrow" && (isCurved(sel) || ElbowArrows.is(sel)) ? "Straight" : "Curve";
     curveBtn.classList.toggle("active", sel.kind === "arrow" && isCurved(sel));
     ctxEditRow.classList.toggle("visible", popupEditing && isEditable(sel));
     ctxColors.classList.toggle("visible", popupColorsOpen);
@@ -4900,7 +4907,7 @@
     const sel = items.find(it => it.id === selectedId);
     if (!isArrow(sel)) return;
     pushHistory(items);
-    if (isCurved(sel)) { delete sel.cx; delete sel.cy; }
+    if (isCurved(sel) || ElbowArrows.is(sel)) { delete sel.cx; delete sel.cy; delete sel.via; }
     else {
       const dx = sel.x2 - sel.x1, dy = sel.y2 - sel.y1, len = Math.hypot(dx, dy) || 1;
       const off = Math.max(30, len * 0.5);

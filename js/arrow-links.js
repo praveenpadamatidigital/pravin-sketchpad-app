@@ -9,6 +9,7 @@
 (function (root) {
   "use strict";
   const TOUCH = 14;
+  const Elbow = typeof module !== "undefined" && module.exports ? require("./elbow-arrows.js") : root.ElbowArrows;
   const Pick = typeof module !== "undefined" && module.exports ? require("./pick-shape.js") : root.PickShape;
 
   /** @returns {boolean} true when the point touches the box (only its border, for a container). */
@@ -48,6 +49,7 @@
   /** Moves one arrow end, and half as much of the bend of a curved arrow. */
   function shiftEnd(end, x, y) {
     const a = end.arrow;
+    if (Elbow.is(a)) { Elbow.moveEnd(a, end.fx, x, y); return; }
     if (typeof a.cx === "number") { a.cx += (x - a[end.fx]) / 2; a.cy += (y - a[end.fy]) / 2; }
     a[end.fx] = x; a[end.fy] = y;
   }
