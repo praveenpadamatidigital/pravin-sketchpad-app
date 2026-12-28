@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
@@ -6905,6 +6905,28 @@
     e.preventDefault();
     toggleVoice((k === "q" || k === "Q") ? "quick_note" : "command");
   });
+
+  // For Live Voice Draw / incremental Update Page streaming: paints live ops without altering pan/zoom or autosaving.
+  window.__sketchpadLive = {
+    isCloudMode: () => !!CLOUD,
+    getPageId: () => loadedPageId || activePageId(),
+    getItems: () => items.slice(),
+    getView: () => ({ panX, panY, zoom }),
+    applyPatch: item => {
+      if (!item || typeof item !== "object" || typeof item.kind !== "string") return false;
+      const idx = items.findIndex(it => it && it.id === item.id);
+      if (idx >= 0) items[idx] = { ...item };
+      else items.push({ ...item });
+      renderBoard();
+      return true;
+    },
+    applyBoardDelta: nextItems => {
+      if (!Array.isArray(nextItems)) return false;
+      items = nextItems.filter(it => it && typeof it === "object" && typeof it.kind === "string").map(it => ({ ...it }));
+      renderBoard();
+      return true;
+    }
+  };
 
   // For js/elk-layout.js: read and replace the open drawing through the normal undo, save and render path.
   window.__sketchpadElkHost = {

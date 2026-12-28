@@ -25,7 +25,7 @@
   // The window looks and sits like the Ask AI window: it uses the same CSS classes (js/tour.js).
   const style = el("style", { textContent:
     ".tour-bar.pm{display:flex;flex-direction:column;height:88vh;max-height:88dvh;z-index:1201}.tour-bar.pm.side{height:auto;max-height:none}" +
-    ".tour-bar.pm[hidden]{display:none}.pm p{margin:4px 0;font-size:12px;opacity:.8}.pm p:empty{display:none}.pm a{color:var(--accent)}.pm>*{flex-shrink:0}.pm .tour-head{align-items:center}.pm .tour-head span{margin-right:auto}" +
+    ".tour-bar.pm[hidden]{display:none}.pm .live-pace{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;font-style:normal;padding:2px 8px;border-radius:999px;margin-right:4px;border:1px solid transparent;white-space:nowrap}.pm .live-pace[hidden]{display:none}.pm .live-pace.drawing{background:rgba(245,158,11,.18);color:#f59e0b;border-color:rgba(245,158,11,.45)}.pm .live-pace.caught{background:rgba(16,185,129,.18);color:#10b981;border-color:rgba(16,185,129,.45)}.pm p{margin:4px 0;font-size:12px;opacity:.8}.pm p:empty{display:none}.pm a{color:var(--accent)}.pm>*{flex-shrink:0}.pm .tour-head{align-items:center}.pm .tour-head span{margin-right:auto}" +
     // the grip: the left edge of the side window, or the top edge of the bottom window
     ".pm .grip{position:absolute;touch-action:none}.pm.full .grip,.pm.mini .grip{display:none}" +
     ".pm .grip::after{content:'';position:absolute;border-radius:3px;background:#E07B10}" +
@@ -131,7 +131,20 @@
   const keyNote = el("span", {});
   const keyRow = el("div", { className: "key-row" }, keyNote, key, saveKey, keyChange);
   // the thin title bar; it is also the handle to drag the window bigger or smaller
-  const head = el("div", { className: "tour-head" }, el("span", { textContent: "🪄 Make page" }), full, size, close);
+  const livePace = el("em", { className: "live-pace", hidden: true });
+  function setLivePace(state, stepCount) {
+    livePace.classList.remove("drawing", "caught");
+    if (!state || state === "off") { livePace.hidden = true; livePace.textContent = ""; return; }
+    livePace.hidden = false;
+    if (state === "drawing") {
+      livePace.classList.add("drawing");
+      livePace.textContent = "Step " + (stepCount || 0) + " · Drawing…";
+    } else {
+      livePace.classList.add("caught");
+      livePace.textContent = "Step " + (stepCount || 0) + " · Caught up";
+    }
+  }
+  const head = el("div", { className: "tour-head" }, el("span", { textContent: "🪄 Make page" }), livePace, full, size, close);
   const box = el("div", { className: "tour-bar chatting pm", hidden: true },
     head,
     chat.element, grip);
@@ -531,6 +544,71 @@
    * @param {object} show the chat window's ways of showing things
    * @returns {Promise<void>}
    */
+  function shouldForwardLivePatch() {
+    if (window.__sketchpadLiveWs) return true;
+    if (window.__sketchpadLiveSession && typeof window.__sketchpadLiveSession.isEnabled === "function" && window.__sketchpadLiveSession.isEnabled()) return true;
+    if (!window.__sketchpadCloudMode) return true;
+    const h = typeof location !== "undefined" ? location.hostname : "";
+    return h === "localhost" || h === "127.0.0.1";
+  }
+
+  function forwardLivePatch(pageId, step, ops, items, state) {
+    if (!shouldForwardLivePatch()) return;
+    try {
+      fetch("/api/live-patch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pageId, step, ops, items, status: state || "drawing" })
+      }).catch(() => {});
+    } catch (_) {}
+  }
+
+  async function streamModel(messages, again, extra, onChunk) {
+    const id = provider(), to = service();
+    const ap = window.AiProviders;
+    if (!ap || !ap.PROVIDERS || !ap.PROVIDERS[id]) {
+      const reply = await model(messages, again, extra);
+      if (onChunk) await onChunk(reply, reply);
+      return reply;
+    }
+    let full = "";
+    answeredBy = to.model;
+    finish = "";
+    try {
+      await ap.ask({
+        provider: id,
+        model: to.model,
+        key: localStorage.getItem(KEY + id) || "",
+        messages,
+        extra: { temperature: 0.2, ...(extra || to.extra) },
+        timeout: 30000,
+        onModel: name => { answeredBy = name; },
+        onFinish: reason => { finish = reason; },
+        onText: async piece => {
+          full += piece;
+          if (onChunk) await onChunk(piece, full);
+        }
+      });
+    } catch (err) {
+      if (err && err.status === 429 && !again) {
+        const seconds = err.retryAfter || 65;
+        if (seconds <= 120) {
+          status("Free limit for this minute. Waiting " + seconds + " seconds…");
+          await wait(seconds);
+          return streamModel(messages, true, extra, onChunk);
+        }
+      }
+      if (err && err.status === 401) {
+        window.AskAi.setKey(id, "");
+        showKey(true);
+        throw new Error(to.name + " did not accept the key. Paste it again.");
+      }
+      throw err;
+    }
+    if (!full) throw new Error(to.name + " gave an empty reply. Try again.");
+    return full;
+  }
+
   async function changeTurn(typed, show) {
     const core = window.PageUpdateCore, page = target.current();
     let pending = [];
@@ -545,24 +623,81 @@
       { role: "user", content: "PAGE: " + page.name + "\n" + seen.text + "\n\nNOTE:\n" + note.text + "\n\nThe owner says:\n" + typed.slice(0, 6000) +
         (attached ? "\n\nATTACHED (parts of the owner's files; use them as material):\n" + attached : "") }];
     const asked = messages.length;
+    const live = window.__sketchpadLive;
+    const canPaintLive = !!(live && typeof live.applyBoardDelta === "function" && (!live.getPageId || !live.getPageId() || String(live.getPageId()) === String(page.id)));
+    const preLiveItems = canPaintLive && live.getItems ? live.getItems() : null;
     for (let attempt = 1; ; attempt++) {
       status(attempt === 1 ? "Writing…" : "The changes were not complete. Asking the model to fix them…");
-      const reply = await model(messages, false, extra);
+      setLivePace("off");
+      let appliedCount = 0, liveBoard = now.board, liveBubble = null;
+      const liveStamp = Date.now().toString(36);
+      const restoreLive = () => {
+        if (canPaintLive && preLiveItems && appliedCount > 0) live.applyBoardDelta(preLiveItems);
+        if (liveBubble && liveBubble.parentNode) liveBubble.remove();
+        liveBubble = null;
+      };
+      let reply;
+      try {
+        reply = await streamModel(messages, false, extra, (_piece, full) => {
+          if (typeof core.extractSpokenSoFar === "function" && typeof show.streamModel === "function") {
+            const spoken = core.extractSpokenSoFar(full);
+            if (spoken.text) liveBubble = show.streamModel(spoken.text, liveBubble);
+          }
+          if (typeof core.extractCompletedChanges === "function") {
+            const scanned = core.extractCompletedChanges(full);
+            if (scanned.changes.length > appliedCount) {
+              const resolved = core.resolve(scanned.changes, seen, liveStamp);
+              const newOps = resolved.ops.slice(appliedCount);
+              appliedCount = scanned.changes.length;
+              if (newOps.length) {
+                liveBoard = core.apply(liveBoard, newOps).board;
+                if (canPaintLive) live.applyBoardDelta(liveBoard.items);
+                setLivePace("drawing", appliedCount);
+                status("Drawing step " + appliedCount + "…");
+                forwardLivePatch(page.id, appliedCount, newOps, liveBoard.items, "drawing");
+              }
+            }
+          }
+        });
+      } catch (e) {
+        restoreLive();
+        setLivePace("off");
+        throw e;
+      }
       const got = core.extract(reply, finish);
-      if (got.kind === "chat") { show.model(got.text); history.push({ role: "user", content: typed.slice(0, 2000) }, { role: "assistant", content: got.text.slice(0, 2000) }); count(typed, got.text); return; }
-      const found = core.resolve(got.changes, seen, Date.now().toString(36));
+      if (got.kind === "chat") {
+        setLivePace("off");
+        if (typeof show.finishStreamModel === "function") show.finishStreamModel(liveBubble, got.text);
+        else show.model(got.text);
+        history.push({ role: "user", content: typed.slice(0, 2000) }, { role: "assistant", content: got.text.slice(0, 2000) });
+        count(typed, got.text);
+        return;
+      }
+      const found = core.resolve(got.changes, seen, liveStamp);
       const problems = [...got.problems, ...found.problems];
       if (!problems.length) {
+        const finalApplied = core.apply(now.board, found.ops);
+        if (canPaintLive && found.ops.length) live.applyBoardDelta(finalApplied.board.items);
+        if (appliedCount > 0 || found.ops.length > 0) {
+          const steps = appliedCount || found.ops.length;
+          setLivePace("caught_up", steps);
+          forwardLivePatch(page.id, steps, [], finalApplied.board.items, "caught_up");
+        } else {
+          setLivePace("off");
+        }
         const patch = { ops: found.ops, notes: got.notes, drops: found.drops, unseen: note.unseen };
         const patches = [...pending, patch];
         const waiting = { page, patches, says: core.summary(core.applyAll(saved.board, saved.md, patches)) };
-        show.model(got.said);
+        if (typeof show.finishStreamModel === "function") show.finishStreamModel(liveBubble, got.said);
+        else show.model(got.said);
         try { localStorage.setItem(DRAFT, JSON.stringify(waiting)); } catch (_) {}
         offer(show, waiting);
         count(typed, got.said, got.notes);
         history.push({ role: "user", content: typed.slice(0, 2000) }, { role: "assistant", content: got.said.slice(0, 500) });
         return;
       }
+      restoreLive();
+      setLivePace("off");
       if (attempt === 3) throw new Error("The model did not give usable changes, so nothing was changed. Try again, or ask for less at a time. (" + problems[0] + ")");
       messages.splice(asked, 2, { role: "assistant", content: reply.slice(0, 3000) },
         { role: "user", content: "Fix these and send both blocks again, complete:\n- " + problems.join("\n- ") });

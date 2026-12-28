@@ -328,6 +328,26 @@
     const show = {
       you: text => { input.value = ""; grow(); editable(add("you", text), text); },
       model: text => { if (text) add("model", text); },
+      streamModel: (text, bubble) => {
+        if (!text) return bubble || null;
+        if (!bubble) {
+          bubble = el("div", { className: "model" }, text);
+          log.append(bubble);
+        } else {
+          bubble.textContent = text;
+        }
+        log.scrollTop = log.scrollHeight;
+        return bubble;
+      },
+      finishStreamModel: (bubble, text) => {
+        if (bubble) {
+          if (text) { bubble.textContent = text; waiting.push(text); }
+          else bubble.remove();
+        } else if (text) {
+          add("model", text);
+        }
+        log.scrollTop = log.scrollHeight;
+      },
       note: (text, ...kids) => add("note", text, ...kids),
       // A complete, checked page (or set of changes) that waits for a tap. run() saves it and resolves to the page.
       // words: the button and what is said around it; words.name is the page name, which the owner can change before

@@ -342,7 +342,80 @@ list, or the ref of a box you add in the same reply. "changes" may be []. No lin
     return lines.length ? lines.join("\n") : "Nothing would change.";
   }
 
-  const PageUpdateCore = { describe, outline, sections, mergeNote, apply, applyAll, resolve, extract, system, summary };
+
+  /**
+   * Returns the clean spoken/chat text streamed so far, stopping before ===NOTES=== / ===PAGE=== / raw JSON
+   * and hiding partial marker prefixes so raw markers never flash in the chat bubble.
+   * @param {string} buffer streamed reply so far
+   * @returns {{text:string, done:boolean}}
+   */
+  function extractSpokenSoFar(buffer) {
+    let text = String(buffer || "").replace(/<think>[\s\S]*?<\/think>/g, "");
+    const openThink = text.indexOf("<think>");
+    if (openThink >= 0) text = text.slice(0, openThink);
+    const markers = [NOTES, PAGE, END];
+    let cut = -1;
+    for (const m of markers) {
+      const idx = text.indexOf(m);
+      if (idx >= 0 && (cut < 0 || idx < cut)) cut = idx;
+    }
+    const rawJson = text.search(/\{\s*"changes"\s*:/);
+    if (rawJson >= 0 && (cut < 0 || rawJson < cut)) cut = rawJson;
+    if (cut >= 0) return { text: text.slice(0, cut).trim(), done: true };
+    // Trim any incomplete trailing marker prefix like "===", "===NO", "===PA", or "{\"ch"
+    const tail = text.match(/(?:={1,3}(?:N(?:O(?:T(?:E(?:S(?:={0,3})?)?)?)?)?|P(?:A(?:G(?:E(?:={0,3})?)?)?)?|E(?:N(?:D(?:={0,3})?)?)?)?|\{\s*"c(?:h(?:a(?:n(?:g(?:e(?:s(?:"(?:\s*:)?)?)?)?)?)?)?)?)\s*$/);
+    if (tail) text = text.slice(0, tail.index);
+    return { text: text.trim(), done: false };
+  }
+
+  /**
+   * Incrementally scans a streaming reply buffer for every completed JSON change object inside "changes": [ ... ].
+   * Safe to call on every SSE token chunk; handles arbitrary chunk boundaries, strings, escapes, and nested braces.
+   * @param {string} buffer streamed reply so far
+   * @returns {{changes:object[], hasChangesBlock:boolean, finished:boolean}}
+   */
+  function extractCompletedChanges(buffer) {
+    const text = String(buffer || "").replace(/<think>[\s\S]*?<\/think>/g, "");
+    const p = text.indexOf(PAGE);
+    const searchFrom = p >= 0 ? p + PAGE.length : 0;
+    const slice = text.slice(searchFrom);
+    const m = /"changes"\s*:\s*\[/.exec(slice);
+    if (!m) return { changes: [], hasChangesBlock: p >= 0, finished: false };
+    const start = m.index + m[0].length;
+    const changes = [];
+    let inString = false, escaped = false, depth = 0, objStart = -1, finished = false;
+    for (let i = start; i < slice.length; i++) {
+      const ch = slice[i];
+      if (inString) {
+        if (escaped) { escaped = false; continue; }
+        if (ch === "\\") { escaped = true; continue; }
+        if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') { inString = true; continue; }
+      if (ch === "{") {
+        if (depth === 0) objStart = i;
+        depth++;
+      } else if (ch === "}") {
+        if (depth > 0) {
+          depth--;
+          if (depth === 0 && objStart >= 0) {
+            try {
+              const obj = JSON.parse(slice.slice(objStart, i + 1));
+              if (obj && typeof obj === "object" && typeof obj.op === "string") changes.push(obj);
+            } catch (_) {}
+            objStart = -1;
+          }
+        }
+      } else if (ch === "]" && depth === 0) {
+        finished = true;
+        break;
+      }
+    }
+    return { changes, hasChangesBlock: true, finished };
+  }
+
+  const PageUpdateCore = { describe, outline, sections, mergeNote, apply, applyAll, resolve, extract, extractSpokenSoFar, extractCompletedChanges, system, summary };
   if (typeof module !== "undefined") module.exports = PageUpdateCore;
   else window.PageUpdateCore = PageUpdateCore;
 })();
