@@ -5231,7 +5231,10 @@
     const loadSnapSel = document.getElementById("loadSnapshotSelect");
     const isHttp = location.protocol === "http:" || location.protocol === "https:";
 
-    function loadBoardObject(data) {
+    async function loadBoardObject(data) {
+      if (data && window.SketchpadElkLayout && window.SketchpadElkLayout.shouldAutoLayout(data)) {
+        try { data = Object.assign({}, data, { items: await window.SketchpadElkLayout.autoLayoutPage(data) }); } catch (_) {}
+      }
       if (!data || !Array.isArray(data.items)) {
         AskCard.tell("That file does not look like a Sketchpad JSON drawing.");
         return;
@@ -5975,6 +5978,7 @@
     if (typeof renderBoard === "function") renderBoard();
     if (typeof fitBoardToView === "function" && items.length) fitBoardToView(true);
     gb11SyncUrlPage(pid);
+    if (window.SketchpadElkLayout) { try { await window.SketchpadElkLayout.afterPageLoaded(data, pid); } catch (_) {} }
     return true;
   }
   // GB11: keep the address bar in sync with the open page (?page=<id>) so refresh / shared links reopen the same page.
@@ -6902,6 +6906,25 @@
     toggleVoice((k === "q" || k === "Q") ? "quick_note" : "command");
   });
 
+  // For js/elk-layout.js: read and replace the open drawing through the normal undo, save and render path.
+  window.__sketchpadElkHost = {
+    getItems: () => items,
+    getPageId: () => loadedPageId,
+    replaceItems: (next, opts) => {
+      opts = opts || {};
+      if (!Array.isArray(next)) return;
+      if (opts.recordUndo !== false) pushHistory(items);
+      else editedSinceSave = true;
+      items = next.filter(it => it && typeof it === "object" && typeof it.kind === "string");
+      selectedId = null;
+      saveLocal(opts.save === false);
+      if (typeof syncUI === "function") syncUI();
+      renderBoard();
+      if (opts.fit && typeof fitBoardToView === "function" && items.length) fitBoardToView(false);
+    },
+    status: msg => { try { showStatus(msg, false, 3500); } catch (_) {} }
+  };
+
   window.__sketchpadUpgrades = {
     parseVoiceCommand: text => window.VoiceCommands.parse(text, { items, selectedId }),
     computeRelatedPages,
@@ -7017,5 +7040,6 @@
 <script src="js/search-index.js"></script>
 <script src="js/notes-nav.js"></script>
 <script src="js/page-search.js"></script>
+<script src="js/elk-layout.js"></script>
 </body>
 </html>
