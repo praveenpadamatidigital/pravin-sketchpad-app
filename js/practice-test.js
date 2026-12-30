@@ -17,27 +17,27 @@
 
   const style = document.createElement("style");
   style.textContent = `
-    .pt{border:0;padding:0;margin:0;width:100%;max-width:100%;height:100%;max-height:100%;background:#f6f7f9;color:#1c1c1c;font:17px/1.45 system-ui,sans-serif;overflow:auto}
+    .pt{border:0;padding:0;margin:0;width:100%;max-width:100%;height:100%;max-height:100%;background:#000;color:#f1f1f1;color-scheme:dark;font:17px/1.45 system-ui,sans-serif;overflow:auto}
     .pt main{max-width:640px;margin:0 auto;padding:16px 16px 40px}
     .pt h2{font-size:1.4rem;margin:4px 0 12px}
-    .pt button{font:inherit;cursor:pointer;border:1px solid #b9bec7;border-radius:10px;background:#fff;color:#1c1c1c;padding:12px 14px}
+    .pt button{font:inherit;cursor:pointer;border:1px solid #4b5563;border-radius:10px;background:#161b22;color:#f1f1f1;padding:12px 14px}
     .pt button:disabled{cursor:default;opacity:1}
-    .pt header{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;color:#555}
+    .pt header{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;color:#b6bdc8}
     .pt .go{display:block;width:100%;margin-top:12px;background:#1f4fbf;border-color:#1f4fbf;color:#fff}
     .pt .topics{display:flex;flex-wrap:wrap;gap:8px}
     .pt .topics button[aria-pressed=true]{background:#1f4fbf;color:#fff}
     .pt .ask{font-size:1.15rem;font-weight:600}
     .pt .sequence{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
     .pt .sequence span{width:62px;height:62px;display:flex;align-items:center;justify-content:center}
-    .pt .sequence .unknown{border:2px dashed #888;font-size:1.6rem}
+    .pt .sequence .unknown{border:2px dashed #9ca3af;font-size:1.6rem}
     .pt .choices{display:grid;gap:8px}
     .pt .shapes{grid-template-columns:1fr 1fr}
     .pt .choice{display:flex;align-items:center;gap:12px;text-align:left}
     .pt .shapes .choice span{width:76px;height:76px}
-    .pt .chosen{border:3px solid #1f4fbf}
-    .pt .choice.right{background:#dff3e2;border:3px solid #2e7d3c}
-    .pt .choice.wrong{background:#fbe1e1;border:3px solid #b3261e}
-    .pt .why{margin-top:14px;padding:12px 14px;background:#fff;border-left:4px solid #1f4fbf;border-radius:6px}
+    .pt .chosen{border:3px solid #60a5fa}
+    .pt .choice.right{background:#12351c;border:3px solid #4ade80}
+    .pt .choice.wrong{background:#3d1416;border:3px solid #f87171}
+    .pt .why{margin-top:14px;padding:12px 14px;background:#161b22;border-left:4px solid #60a5fa;border-radius:6px}
     .pt nav{display:flex;gap:8px;margin-top:14px}
     .pt nav button{flex:1;margin:0}
     .pt nav button:disabled{opacity:.4}
