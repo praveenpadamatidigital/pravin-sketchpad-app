@@ -16,35 +16,36 @@
   let timer = null; // exam clock
 
   const style = document.createElement("style");
+  // Colours come from the board's Theme menu variables, so the test follows the theme.
   style.textContent = `
-    .pt{border:0;padding:0;margin:0;width:100%;max-width:100%;height:100%;max-height:100%;background:#000;color:#f1f1f1;color-scheme:dark;font:17px/1.45 system-ui,sans-serif;overflow:auto}
+    .pt{border:0;padding:0;margin:0;width:100%;max-width:100%;height:100%;max-height:100%;background:var(--bg-base);color:var(--text-primary);font:17px/1.45 system-ui,sans-serif;overflow:auto}
     .pt main{max-width:640px;margin:0 auto;padding:16px 16px 40px}
     .pt h2{font-size:1.4rem;margin:4px 0 12px}
-    .pt button{font:inherit;cursor:pointer;border:1px solid #4b5563;border-radius:10px;background:#161b22;color:#f1f1f1;padding:12px 14px}
+    .pt button{font:inherit;cursor:pointer;border:1px solid var(--border-default);border-radius:10px;background:var(--bg-card);color:var(--text-primary);padding:12px 14px}
     .pt button:disabled{cursor:default;opacity:1}
-    .pt header{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;color:#b6bdc8}
-    .pt .go{display:block;width:100%;margin-top:12px;background:#1f4fbf;border-color:#1f4fbf;color:#fff}
+    .pt header{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;color:var(--text-secondary)}
+    .pt .go{display:block;width:100%;margin-top:12px;background:var(--fill-primary);border-color:var(--fill-primary);color:var(--text-on-primary)}
     .pt .topics{display:flex;flex-wrap:wrap;gap:8px}
-    .pt .topics button[aria-pressed=true]{background:#1f4fbf;color:#fff}
+    .pt .topics button[aria-pressed=true]{background:var(--fill-primary);color:var(--text-on-primary)}
     .pt .ask{font-size:1.15rem;font-weight:600}
     .pt .sequence{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
     .pt .sequence span{width:62px;height:62px;display:flex;align-items:center;justify-content:center}
-    .pt .sequence .unknown{border:2px dashed #9ca3af;font-size:1.6rem}
+    .pt .sequence .unknown{border:2px dashed var(--border-strong);font-size:1.6rem}
     .pt .choices{display:grid;gap:8px}
     .pt .shapes{grid-template-columns:1fr 1fr}
     .pt .choice{display:flex;align-items:center;gap:12px;text-align:left}
     .pt .shapes .choice span{width:76px;height:76px}
-    .pt .chosen{border:3px solid #60a5fa}
-    .pt .choice.right{background:#12351c;border:3px solid #4ade80}
-    .pt .choice.wrong{background:#3d1416;border:3px solid #f87171}
-    .pt .why{margin-top:14px;padding:12px 14px;background:#161b22;border-left:4px solid #60a5fa;border-radius:6px}
+    .pt .chosen{border:3px solid var(--accent)}
+    .pt .choice.right{background:rgba(34,197,94,.2);border:3px solid #16a34a}
+    .pt .choice.wrong{background:rgba(239,68,68,.2);border:3px solid #dc2626}
+    .pt .why{margin-top:14px;padding:12px 14px;background:var(--fill-secondary);border-left:4px solid var(--accent);border-radius:6px}
     .pt nav{display:flex;gap:8px;margin-top:14px}
     .pt nav button{flex:1;margin:0}
     .pt nav button:disabled{opacity:.4}
-    .pt.side{position:fixed;inset:0 0 0 auto;width:min(440px,45vw);border-left:3px solid #1f4fbf;z-index:100000}
+    .pt.side{position:fixed;inset:0 0 0 auto;width:min(440px,45vw);border-left:3px solid var(--accent);z-index:100000}
     body.pt-side{padding-right:min(440px,45vw);box-sizing:border-box}
     @media (orientation:portrait){
-      .pt.side{inset:auto 0 0 0;width:100%;height:55vh;border-left:0;border-top:3px solid #1f4fbf}
+      .pt.side{inset:auto 0 0 0;width:100%;height:55vh;border-left:0;border-top:3px solid var(--accent)}
       body.pt-side{padding-right:0}
     }`;
   document.head.appendChild(style);
